@@ -4,10 +4,13 @@
 #include "number_format.hpp"
 #include <QApplication>
 #include <QTemporaryDir>
+#include <QDir>
 #include <QFile>
 #include <shlobj.h>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMenu>
+#include <QContextMenuEvent>
 #include <QTest>
 #include <QImage>
 #include <QElapsedTimer>
@@ -27,7 +30,18 @@ int main(int argc,char** argv) {
     int failed=0;
     const auto check=[&](bool value,const char* name){if(!value){++failed;std::cerr<<"FAIL: "<<name<<'\n';}};
     palette::Settings test_settings;test_settings.search_everything=true;test_settings.automatic_updates=false;
-    test_settings.aliases={{L"worktest",L"%appdata%",L""},{L"cmd Prompt",L"%appdata%",L""}};
+    // Use a fresh target so real launch history cannot change ranking assertions.
+    QTemporaryDir commands;
+    if(!commands.isValid())return 1;
+    QFile probe(commands.filePath("PaletteRankProbe.exe"));
+    if(!probe.open(QIODevice::WriteOnly))return 1;
+    probe.close();
+    const auto previous_path=qEnvironmentVariable("PATH");
+    const auto test_path=QDir::toNativeSeparators(commands.path())+";"+previous_path;
+    if(!SetEnvironmentVariableW(L"PATH",test_path.toStdWString().c_str()))return 1;
+    test_settings.aliases={{L"worktest",L"%appdata%",L""},{L"PaletteRankProbe Prompt",L"%appdata%",L""},
+                           {L"PaletteRankProbe.exe tool",L"%FAST_PALETTE_MISSING_VARIABLE%",L""},
+                           {L"PaletteRankProbe.exe helper",L"%FAST_PALETTE_MISSING_VARIABLE%",L""}};
     palette::PaletteWindow window(test_settings);
     check(window.create(GetModuleHandleW(nullptr),true),"framework window created");
     auto* input=window.findChild<QLineEdit*>("queryInput");
@@ -36,6 +50,29 @@ int main(int argc,char** argv) {
     input->setText("2+3*4");
     check(results->count()>0 && results->item(0)->data(Qt::UserRole).toString()=="14","calculator result in framework list");
     check(results->item(0)->toolTip()=="14\nEnter to copy","full result tooltip belongs to hit-tested list item");
+    const auto check_result=[&](const QString& query,const QString& expected){
+        input->setText(query);
+        check(results->item(0)->data(Qt::UserRole).toString()==expected,qPrintable(query));
+    };
+    check_result("15% of 80","12");
+    check_result("log2(8)","3");
+    check_result("max(2; min(3; 5))","3");
+    check_result("17 mod 5","2");
+    check_result("1 Gib to MiB","128 MiB");
+    check_result("1 TiB 1 bit to B",palette::localized_number_result("1099511627776.125 B"));
+    check_result("1m30s to s","90 s");
+    check_result("5′11½″ to cm",palette::localized_number_result("181.61 cm"));
+    check_result("tan(11*pi/2)","Undefined tangent");
+    check_result("=round("+palette::copy_number_result("12.345")+"; 2)",palette::localized_number_result("12.35"));
+    check_result("1h30m to min","90 min");
+    check_result("kg to lbs",palette::localized_number_result("2.20462262185 lb"));
+    check_result("1 TiB to B",palette::localized_number_result("1099511627776 B"));
+    check_result("1 cup to ml",palette::localized_number_result("236.5882365 mL"));
+    check(results->item(0)->toolTip().contains("US cup"),"volume convention shown");
+    check_result("conv 1 kg to","Choose a destination unit");
+    check(results->item(0)->toolTip().contains("Try kg to lb"),"conversion help reaches result row");
+    check_result("tan(pi/2)","Undefined tangent");
+    check(results->item(0)->toolTip().contains("Radians"),"trigonometry reports angle unit");
     auto* first_row=results->itemWidget(results->item(0));
     input->setText("180cm to ftin");
     check(results->itemWidget(results->item(0))==first_row,"result widget reused while typing");
@@ -75,6 +112,58 @@ int main(int argc,char** argv) {
     window.show();application.processEvents();
     check(input->text().isEmpty(),"opening clears previous query");
     const auto first=window.grab().toImage();
+    input->setText("=170!");
+    application.processEvents();
+    auto* copy=window.findChild<QToolButton*>("copyResult");
+    if(!copy)return 1;
+    check(copy->isVisible() && copy->text()=="Copy" && copy->accessibleName()=="Copy result",
+          "calculator has a labeled Copy button");
+    check(window.childAt(copy->mapTo(&window,copy->rect().center()))==copy,"Copy receives mouse clicks");
+    auto* result_title=results->itemWidget(results->item(0))->findChild<QLabel*>("resultTitle");
+    check(result_title && result_title->text().endsWith(QChar(0x2026)) &&
+          result_title->fontMetrics().horizontalAdvance(result_title->text())<=result_title->width() &&
+          results->item(0)->data(Qt::UserRole).toString().size()>300,"long result fits beside Copy and retains full value");
+    QTest::keyClick(input,Qt::Key_Tab);
+    QTest::keyClick(results,Qt::Key_Tab);
+    check(window.focusWidget()==copy,"Tab reaches Copy from results");
+    input->setFocus();
+    input->setText("=1/0");
+    check(!copy->isVisible(),"no Copy button for errors");
+    input->setText("conv 2gb to mb");
+    check(copy->isVisible(),"Copy returns for valid conversions");
+    input->setText("win bluetooth");
+    application.processEvents();
+    check(!copy->isVisible(),"no Copy button for launchable rows");
+    bool menu_opened=false;
+    QTimer inspect_menu;
+    inspect_menu.setSingleShot(true);
+    QObject::connect(&inspect_menu,&QTimer::timeout,[&]{
+        auto* menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        if(!menu){
+            for(auto* popup:window.findChildren<QMenu*>())if(popup->isVisible())popup->close();
+            return;
+        }
+        menu_opened=true;
+        const auto actions=menu->actions();
+        check(actions.size()==4 && actions.first()->isEnabled(),"Settings menu offers Open");
+        if(actions.size()==4){
+            check(!actions[1]->isEnabled() && !actions[2]->isEnabled() && !actions[3]->isEnabled(),
+                  "Settings URI disables file actions");
+            const auto disabled=menu->grab().toImage();
+            actions[3]->setEnabled(true);
+            check(disabled!=menu->grab().toImage(),"disabled Copy path has a distinct appearance");
+        }
+        menu->close();
+    });
+    inspect_menu.start(50);
+    auto* viewport=results->viewport();
+    const auto point=results->visualItemRect(results->currentItem()).center();
+    QContextMenuEvent context(QContextMenuEvent::Mouse,point,viewport->mapToGlobal(point));
+    QApplication::sendEvent(viewport,&context);
+    inspect_menu.stop();
+    check(menu_opened && window.isVisible(),"result context menu opens and closes without dismissing search");
+    input->clear();
+    application.processEvents();
     const auto expected=application.palette().color(QPalette::Window);
     const auto actual=first.pixelColor(80,20);
     check(actual.alpha()==255 && std::abs(actual.red()-expected.red())<3 &&
@@ -142,17 +231,40 @@ int main(int argc,char** argv) {
     const auto appdata=QString::fromStdWString(palette::expand_path_query(L"%appdata%"));
     while(path_wait.elapsed()<2000 && !results->item(0)->toolTip().contains(appdata))QTest::qWait(20);
     check(results->item(0)->toolTip().contains(appdata),"current environment path wins over superseded query");
-    for(const auto& [query,title]:{std::pair{"winver.exe","winver.exe"},{"services.msc","services.msc"},{"path cmd /k ver","cmd.exe /k ver"}}){
+    input->setText("PaletteRankProbe");
+    QElapsedTimer bare_wait;bare_wait.start();
+    while(bare_wait.elapsed()<2500 && (results->count()<2 ||
+        results->item(1)->data(Qt::UserRole).toString()!="PaletteRankProbe.exe"))QTest::qWait(20);
+    check(results->count()>=2 && results->currentRow()==0 &&
+        results->item(1)->data(Qt::UserRole).toString()=="PaletteRankProbe.exe",
+        "an inferred executable follows the best ordinary match");
+    input->setText("PaletteRankProbe.exe");
+    const auto initial_alias=results->currentItem()->data(Qt::UserRole).toString();
+    QTest::keyClick(input,Qt::Key_Down);
+    QTest::keyClick(input,Qt::Key_Up);
+    check(QTest::qWaitFor([&]{return results->item(0)->data(Qt::UserRole).toString()=="PaletteRankProbe.exe";},2500)
+          && results->currentRow()==1 && results->currentItem()->data(Qt::UserRole).toString()==initial_alias,
+          "reselecting the first suggestion preserves its identity when the executable arrives");
+    input->clear();
+    input->setText("PaletteRankProbe.exe");
+    QTest::keyClick(input,Qt::Key_Return);
+    check(footer && !footer->isVisible(),"early Enter does not launch a provisional alias");
+    input->setText("win bluetooth");
+    QTest::qWait(150);
+    check(window.isVisible() && input->text()=="win bluetooth" && !footer->isVisible(),
+          "editing the query cancels deferred Enter");
+    for(const auto& [query,title]:{std::pair{"PaletteRankProbe.exe","PaletteRankProbe.exe"},{"winver.exe","winver.exe"},{"services.msc","services.msc"},{"path cmd /k ver","cmd.exe /k ver"}}){
         input->setText(query);QElapsedTimer wait;wait.start();
         while(wait.elapsed()<2500 && results->item(0)->data(Qt::UserRole).toString().compare(title,Qt::CaseInsensitive)!=0)QTest::qWait(20);
         check(results->item(0)->data(Qt::UserRole).toString().compare(title,Qt::CaseInsensitive)==0 && results->currentRow()==0,"direct Run result is selected");
     }
-    input->setText("cmd Prompt");QElapsedTimer command_wait;command_wait.start();
+    input->setText("PaletteRankProbe Prompt");QElapsedTimer command_wait;command_wait.start();
     while(command_wait.elapsed()<2500 && (results->count()<2 ||
-        results->item(1)->data(Qt::UserRole).toString().compare("cmd.exe Prompt",Qt::CaseInsensitive)!=0))QTest::qWait(20);
-    check(results->count()>=2 && results->item(0)->data(Qt::UserRole).toString()=="cmd Prompt" &&
-        results->item(1)->data(Qt::UserRole).toString().compare("cmd.exe Prompt",Qt::CaseInsensitive)==0,
+        results->item(1)->data(Qt::UserRole).toString()!="PaletteRankProbe.exe Prompt"))QTest::qWait(20);
+    check(results->count()>=2 && results->item(0)->data(Qt::UserRole).toString()=="PaletteRankProbe Prompt" &&
+        results->item(1)->data(Qt::UserRole).toString()=="PaletteRankProbe.exe Prompt",
         "exact alias remains above an inferred command with arguments");
+    SetEnvironmentVariableW(L"PATH",previous_path.toStdWString().c_str());
     if(argc>1 && !application.arguments().contains("--currency-live") && !application.arguments().contains("--catalog-live") && !application.arguments().contains("--taskbar-live")){input->setText("? Everything.exe");QElapsedTimer files_wait;files_wait.start();
         while(files_wait.elapsed()<2000 && !results->item(0)->toolTip().contains("Everything.exe",Qt::CaseInsensitive))QTest::qWait(20);
         check(results->item(0)->toolTip().contains("Everything.exe",Qt::CaseInsensitive),"Everything results reach the palette");

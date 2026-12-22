@@ -25,17 +25,24 @@ bool module_enabled(const Settings& s,Module module) {
     default:return false;
     }
 }
+bool valid_prefix_rule(Module module,const PrefixRule& rule) {
+    return rule.prefix.size()<=16 && (!rule.prefix.empty() || !rule.only) &&
+        std::none_of(rule.prefix.begin(),rule.prefix.end(),[](wchar_t c){return iswspace(c)||iswcntrl(c);}) &&
+        (module==Module::calculator || !rule.prefix.starts_with(L"="));
+}
 bool valid_module_settings(const Settings& s,std::wstring& error) {
     for(size_t i=0;i<module_count;++i){
         const auto rule=module_rule(s,static_cast<Module>(i));
-        if(rule.prefix.size()>16 || (rule.prefix.empty() && rule.only) ||
-           std::any_of(rule.prefix.begin(),rule.prefix.end(),[](wchar_t c){return iswspace(c)||iswcntrl(c);}) ||
-           (i!=static_cast<size_t>(Module::calculator) && rule.prefix.starts_with(L"="))){
-            error=L"Prefixes must be unique, up to 16 characters, without spaces. Only Calculator can use =.";return false;
+        if(!valid_prefix_rule(static_cast<Module>(i),rule)){
+            error=std::wstring(module_keys[i])+(rule.prefix.empty()
+                ? L" needs a prefix when Prefix only is checked."
+                : L" needs a prefix without spaces, up to 16 characters. Only Calculator can start with =.");
+            return false;
         }
-        if(rule.prefix.empty())continue;
-        for(size_t j=0;j<i;++j)if(fold(rule.prefix)==fold(module_rule(s,static_cast<Module>(j)).prefix)){
-            error=L"Each module needs a different prefix.";return false;
+        if(rule.prefix.empty() || !module_enabled(s,static_cast<Module>(i)))continue;
+        for(size_t j=0;j<i;++j)if(module_enabled(s,static_cast<Module>(j)) &&
+                fold(rule.prefix)==fold(module_rule(s,static_cast<Module>(j)).prefix)){
+            error=L"Choose different prefixes for "+std::wstring(module_keys[j])+L" and "+module_keys[i]+L".";return false;
         }
     }
     if(s.aliases.size()>128){error=L"Up to 128 aliases are supported.";return false;}

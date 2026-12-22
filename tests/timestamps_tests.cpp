@@ -13,6 +13,9 @@ int main(int argc,char** argv){QCoreApplication application(argc,argv);int faile
     value("unix -1","1969-12-31T23:59:59Z");
     value("unix -1ms","1969-12-31T23:59:59.999Z");
     value("1970-01-01 to unix","0");
+    value("2026-10-06 to local",QDateTime(QDate(2026,10,6),QTime(0,0),QTimeZone::UTC).toLocalTime().toString(Qt::ISODateWithMs));
+    value("1970-01-01T01:00:00+01:00 to utc","1970-01-01T00:00:00.000Z");
+    check(convert_timestamp("notepad to local").status==CalcStatus::none,"non-date search stays untouched");
     value("1970-01-01T01:00:00+01:00 to unix","0");
     value("1970-01-01T00:00:00.123Z to unix ms","123");
     value("unix 2000-02-29","951782400");

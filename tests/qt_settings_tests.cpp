@@ -160,6 +160,7 @@ void test_save_applies_toggles_and_win_r() {
         child<QCheckBox>(dialog,"searchCurrency")->setChecked(false);
         child<QCheckBox>(dialog,"searchTimestamps")->setChecked(false);
         child<QCheckBox>(dialog,"calculatorDegrees")->setChecked(true);
+        child<QCheckBox>(dialog,"searchEverything")->setChecked(true);
         child<QCheckBox>(dialog,"everythingPrefixOnly")->setChecked(true);
         child<QLineEdit>(dialog,"everythingPrefix")->setText("");
         require(!child<QPushButton>(dialog,"saveButton")->isEnabled(),"empty prefix cannot be saved");
@@ -168,7 +169,6 @@ void test_save_applies_toggles_and_win_r() {
         child<QCheckBox>(dialog,"searchCalculator")->setChecked(false);
         child<QCheckBox>(dialog,"searchSettings")->setChecked(false);
         child<QCheckBox>(dialog,"searchPaths")->setChecked(false);
-        child<QCheckBox>(dialog,"searchEverything")->setChecked(true);
         child<QCheckBox>(dialog, "leftWin")->setChecked(false);
         child<QCheckBox>(dialog, "rightWin")->setChecked(true);
         child<QCheckBox>(dialog, "startAtLogin")->setChecked(true);
@@ -245,6 +245,26 @@ int main(int argc, char** argv) {
     test_visual_snapshot();
     test_cancel_discards_staged_changes();
     test_save_applies_toggles_and_win_r();
+    palette::Settings paths;
+    with_dialog([](QWidget* dialog){
+        auto* save=child<QPushButton>(dialog,"saveButton");
+        auto* enabled=child<QCheckBox>(dialog,"searchPaths");
+        child<QLineEdit>(dialog,"pathsPrefix")->setText("two words");
+        require(!save->isEnabled(),"invalid syntax blocks Save");
+        enabled->setChecked(false);
+        require(save->isEnabled(),"unfinished disabled prefix cannot block Save");
+        enabled->setChecked(true);
+        child<QLineEdit>(dialog,"pathsPrefix")->setText("WIN");
+        require(!save->isEnabled(),"active conflict blocks Save");
+        enabled->setChecked(false);
+        require(save->isEnabled(),"disabled module releases prefix");
+        enabled->setChecked(true);
+        require(!save->isEnabled(),"re-enabled module validates prefix again");
+        enabled->setChecked(false);
+        save->click();
+    });
+    require(palette::show_settings_dialog(nullptr,paths) && !paths.search_paths &&
+            palette::module_rule(paths,palette::Module::paths).prefix==L"WIN","disabled prefix retained");
     palette::Settings alias_settings;
     with_dialog([](QWidget* dialog){
         child<QTabWidget>(dialog,"settingsTabs")->setCurrentIndex(2);

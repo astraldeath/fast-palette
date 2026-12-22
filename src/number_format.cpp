@@ -55,21 +55,65 @@ QString localize(QString number,const QLocale& locale) {
 }
 }
 QString normalize_number_input(const QString& input,const QLocale& locale){
+    QString normalized=input;
+    normalized.replace(QChar(0x2212),'-');
+    if(locale.negativeSign()!="-")normalized.replace(locale.negativeSign(),"-");
+    if(locale.zeroDigit()!="0"){
+        for(auto& character:normalized){
+            if(character.isDigit())character=QChar('0'+character.digitValue());
+        }
+    }
+    // Keep the locale separators for validation, even after transliterating digits.
+    if(locale.decimalPoint()!="." && locale.decimalPoint()!=","){
+        normalized.replace(locale.groupSeparator(),",");
+        normalized.replace(locale.decimalPoint(),".");
+    }
     static const QRegularExpression token("[0-9]+(?:[.,\\x{00a0}\\x{202f} ][0-9]+)*(?:[eE][+-]?[0-9]+)?");
     const QLocale english(QLocale::English,QLocale::UnitedStates);
-    QString output;qsizetype position=0;auto matches=token.globalMatch(input);
+    // A compact call can have grouping on either side of its argument comma.
+    static const QRegularExpression functions(R"(\b(round|min|max|mod)\s*\(\s*[+-]?\s*$)",QRegularExpression::CaseInsensitiveOption);
+    QString output;qsizetype position=0;auto matches=token.globalMatch(normalized);
     while(matches.hasNext()){
         const auto match=matches.next();auto number=match.captured();
+        if(locale.groupSeparator()=="," && number.contains(',') &&
+           QStringView(normalized).mid(match.capturedEnd()).trimmed().startsWith(')')){
+            const auto call=functions.match(normalized.left(match.capturedStart()));
+            if(call.hasMatch()){
+                bool grouped=false;
+                locale.toDouble(number,&grouped);
+                // Keep round(1,000) as one argument. For min/max/mod a
+                // separator is required, including cases such as max(10,100).
+                const auto name=call.captured(1).toLower();
+                if(!grouped || name!="round"){
+                    const bool list=grouped && (name=="min" || name=="max") && number.count(',')>1;
+                    for(auto comma=number.lastIndexOf(',');!list && comma>0;comma=number.lastIndexOf(',',comma-1)){
+                        auto left=number.left(comma),right=number.mid(comma+1);
+                        bool valid_left=false,valid_right=false;
+                        locale.toDouble(left,&valid_left);
+                        locale.toDouble(right,&valid_right);
+                        if(!valid_left || !valid_right)continue;
+                        number=left.remove(',')+","+right.remove(',');
+                        break;
+                    }
+                    output+=normalized.mid(position,match.capturedStart()-position)+number;
+                    position=match.capturedEnd();
+                    continue;
+                }
+            }
+        }
         if(number.contains(',') || number.contains(locale.groupSeparator())){
             bool valid=false;locale.toDouble(number,&valid);
             const auto& selected=valid?locale:english;
             if(!valid)english.toDouble(number,&valid);
             if(valid){number.remove(selected.groupSeparator());number.replace(selected.decimalPoint(),".");}
         }
-        output+=input.mid(position,match.capturedStart()-position)+number;position=match.capturedEnd();
+        output+=normalized.mid(position,match.capturedStart()-position)+number;position=match.capturedEnd();
     }
-    return output+input.mid(position);
+    return output+normalized.mid(position);
 }
 QString plain_number_result(const QString& result){return map_numbers(result,[](const QString& number){return number;});}
+QString copy_number_result(const QString& result,const QLocale& locale){
+    return map_numbers(result,[&](QString number){return number.replace(".",locale.decimalPoint());});
+}
 QString localized_number_result(const QString& result,const QLocale& locale){return map_numbers(result,[&](const QString& number){return localize(number,locale);});}
 }

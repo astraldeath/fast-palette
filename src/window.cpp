@@ -48,6 +48,9 @@ QString qs(const std::wstring& value){return QString::fromStdWString(value);}
 }
 PaletteWindow::PaletteWindow(Settings settings):QWidget(nullptr,Qt::Tool|Qt::FramelessWindowHint|Qt::WindowStaysOnTopHint),settings_(std::move(settings)) {
     aliases_=alias_entries(settings_);
+    settings_pages_=windows_settings();
+    load_usage(aliases_);
+    load_usage(settings_pages_);
     setObjectName("paletteRoot");setWindowTitle("Fast Palette");
     // Qt commits this translucent backing store as a complete frame. There is
     // no unpainted white Win32 client surface between show and first WM_PAINT.
@@ -78,11 +81,16 @@ PaletteWindow::PaletteWindow(Settings settings):QWidget(nullptr,Qt::Tool|Qt::Fra
     connect(currency_timer_,&QTimer::timeout,this,[this]{request_currency();});
     connect(source_timer_,&QTimer::timeout,this,[this]{request_sources();});
     connect(edit_,&QLineEdit::textChanged,this,[this](const QString& value){query_=value.toStdWString();set_notice({});schedule_sources();update_results();});
-    connect(edit_,&QLineEdit::returnPressed,this,[this]{activate();});
-    connect(list_,&QListWidget::itemActivated,this,[this](QListWidgetItem*){activate();});
+    connect(edit_,&QLineEdit::returnPressed,this,[this]{activate_default();});
+    connect(list_,&QListWidget::itemPressed,this,[this]{select_manually();});
+    connect(list_,&QListWidget::itemActivated,this,[this]{activate_default();});
     list_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(list_,&QListWidget::customContextMenuRequested,this,[this](const QPoint& point){
-        if(auto* item=list_->itemAt(point))list_->setCurrentItem(item);show_actions(point);
+        auto* item=list_->itemAt(point);
+        if(!item)return;
+        list_->setCurrentItem(item);
+        show_actions(point);
+        if(isVisible())edit_->setFocus(Qt::MouseFocusReason);
     });
     connect(settings_button_,&QToolButton::clicked,this,[this]{edit_settings();});
     refresh_timer_=new QTimer(this);refresh_timer_->setSingleShot(true);refresh_timer_->setInterval(500);
@@ -205,17 +213,17 @@ void PaletteWindow::dismiss(bool restore) {
 }
 void PaletteWindow::closeEvent(QCloseEvent* event){event->ignore();dismiss(true);}
 bool PaletteWindow::event(QEvent* event) {
-    if(event->type()==QEvent::Hide)restore_taskbar();
+    if(event->type()==QEvent::Hide){pending_activation_.reset();restore_taskbar();}
     if(event->type()==QEvent::WindowDeactivate && !settings_open_ && !actions_open_ && isVisible())dismiss();
     return QWidget::event(event);
 }
 bool PaletteWindow::eventFilter(QObject* object,QEvent* event) {
     if(event->type()==QEvent::KeyPress) {
         auto* key=static_cast<QKeyEvent*>(event);
-        if(object!=settings_button_){
+        if(object!=settings_button_ && object!=copy_button_){
             const auto modifiers=key->modifiers();
             if((key->key()==Qt::Key_Return || key->key()==Qt::Key_Enter) && modifiers.testFlag(Qt::ControlModifier)){
-                activate(modifiers.testFlag(Qt::ShiftModifier)?ResultAction::run_as_admin:ResultAction::open_folder);return true;
+                activate_default(modifiers.testFlag(Qt::ShiftModifier)?ResultAction::run_as_admin:ResultAction::open_folder);return true;
             }
             if(key->key()==Qt::Key_C && modifiers==(Qt::ControlModifier|Qt::ShiftModifier)){copy_result_path();return true;}
             if(key->key()==Qt::Key_Menu || (key->key()==Qt::Key_F10 && modifiers==Qt::ShiftModifier)){
@@ -223,13 +231,16 @@ bool PaletteWindow::eventFilter(QObject* object,QEvent* event) {
             }
         }
         if(key->key()==Qt::Key_Escape){dismiss(true);return true;}
-        if(object==settings_button_ && (key->key()==Qt::Key_Return || key->key()==Qt::Key_Enter)) {
-            settings_button_->click();return true;
+        if((object==settings_button_ || object==copy_button_) && (key->key()==Qt::Key_Return || key->key()==Qt::Key_Enter)) {
+            static_cast<QToolButton*>(object)->click();return true;
         }
         if((key->key()==Qt::Key_Up || key->key()==Qt::Key_Down) && object!=settings_button_) {
+            select_manually();
             const int count=list_->count();if(count)list_->setCurrentRow((std::max(0,list_->currentRow())+(key->key()==Qt::Key_Up?count-1:1))%count);
             return true;
         }
+        if(object==list_ && (key->key()==Qt::Key_Home || key->key()==Qt::Key_End ||
+            key->key()==Qt::Key_PageUp || key->key()==Qt::Key_PageDown))select_manually();
     }
     return QWidget::eventFilter(object,event);
 }
@@ -238,7 +249,9 @@ void PaletteWindow::set_notice(const QString& text) {
 }
 void PaletteWindow::update_results(bool preserve) {
     std::wstring old;
-    const int current=list_->currentRow();if(preserve && current>=0 && static_cast<size_t>(current)<rows_.size())old=rows_[current].identity;
+    const int current=list_->currentRow();
+    if(preserve && (manual_selection_ || current>0) && current>=0 && static_cast<size_t>(current)<rows_.size())
+        old=rows_[current].identity;
     rows_.clear();
     const auto route=route_query(query_,settings_);
     const bool files_only=route.exclusive==Module::everything;
@@ -255,26 +268,41 @@ void PaletteWindow::update_results(bool preserve) {
     candidates.reserve(21);
     const auto collect=[&](const std::vector<AppEntry>& entries){for(const auto& hit:search(entries,route.text,7))candidates.push_back(entries[hit.index]);};
     if(route.allows(Module::apps))collect(apps_);
-    if(route.allows(Module::settings) && first!=std::wstring::npos)collect(windows_settings());
+    if(route.allows(Module::settings) && first!=std::wstring::npos)collect(settings_pages_);
     if(route.allows(Module::aliases))collect(aliases_);
     const auto hits=search(candidates,route.text,7);
     if(timestamp.status!=CalcStatus::none)rows_.push_back({timestamp.text.toStdWString(),timestamp.detail.toStdWString(),{},timestamp.status==CalcStatus::value,L"timestamp",timestamp.text.toStdWString()});
-    else if(calc.status==CalcStatus::value)rows_.push_back({localized_number_result(qs(calc.text)).toStdWString(),money && currency_?currency_->detail().toStdWString():L"Enter to copy",{},true,L"calculation",plain_number_result(qs(calc.text)).toStdWString()});
-    else if(calc.status==CalcStatus::error && hits.empty())rows_.push_back({calc.text,money?L"":L"Check the expression",{},false,L"error"});
-    else if(calc.status==CalcStatus::incomplete && hits.empty())rows_.push_back({money?calc.text:L"Keep typing",money?L"":L"Incomplete expression",{},false,L"incomplete"});
+    else if(calc.status==CalcStatus::value){
+        const auto detail=money && currency_ ? currency_->detail().toStdWString() :
+            calc.detail.empty() ? L"Enter to copy" : calc.detail;
+        rows_.push_back({localized_number_result(qs(calc.text)).toStdWString(),detail,{},true,
+                         L"calculation",copy_number_result(qs(calc.text)).toStdWString()});
+    }else if(calc.status==CalcStatus::error && hits.empty()){
+        rows_.push_back({calc.text,!calc.detail.empty() ? calc.detail : money ? L"" :
+                         conversion.status==CalcStatus::error ? L"Check the number and units" : L"Check the expression",{},false,L"error"});
+    }else if(calc.status==CalcStatus::incomplete && hits.empty()){
+        rows_.push_back({calc.text.empty()?L"Keep typing":calc.text,calc.text.empty()?L"Incomplete expression":calc.detail,{},false,L"incomplete"});
+    }else if(route.exclusive==Module::conversions && calc.status==CalcStatus::none){
+        rows_.push_back({L"Enter a measurement",L"Try 60 mph to km/h or 1h 30m to minutes",{},false,L"conversion-help"});
+    }
     if(!forced){
-        const auto add_entry=[&](const AppEntry& entry){rows_.push_back({entry.name,entry.detail,entry,false,entry.id});};
-        auto hit=hits.begin();
-        // Keep exact names such as "Control Panel" ahead of an inferred command with arguments.
-        if(hit!=hits.end() && hit->score==0 && std::any_of(source_results_.begin(),source_results_.end(),[](const AppEntry& entry){
-            return entry.source==SearchSource::path && !entry.arguments.empty();
-        }))add_entry(candidates[(hit++)->index]);
-        for(const auto& entry:source_results_)if(entry.source==SearchSource::path)add_entry(entry);
+        std::vector<const AppEntry*> matches;
+        matches.reserve(7);
+        for(const auto& entry:source_results_)if(entry.source==SearchSource::path)matches.push_back(&entry);
         const auto file_count=std::count_if(source_results_.begin(),source_results_.end(),[](const auto& e){return e.source==SearchSource::file;});
         const size_t local_limit=file_count?5:7;
-        for(;hit!=hits.end() && rows_.size()<local_limit;++hit)add_entry(candidates[hit->index]);
-        for(const auto& entry:source_results_){if(rows_.size()>=7)break;if(entry.source!=SearchSource::file)continue;
-            if(std::none_of(rows_.begin(),rows_.end(),[&](const auto& row){return row.identity==entry.id;}))rows_.push_back({entry.name,entry.detail,entry,false,entry.id});}
+        for(const auto& hit:hits){
+            if(rows_.size()+matches.size()>=local_limit)break;
+            matches.push_back(&candidates[hit.index]);
+        }
+        for(const auto& entry:source_results_){
+            if(rows_.size()+matches.size()>=7)break;
+            if(entry.source!=SearchSource::file)continue;
+            if(std::none_of(matches.begin(),matches.end(),[&](const auto* other){return other->id==entry.id;}))
+                matches.push_back(&entry);
+        }
+        rank_run_result(matches,route.text);
+        for(const auto* entry:matches)rows_.push_back({entry->name,entry->detail,*entry,false,entry->id});
     }
     if(rows_.empty()){
         const bool waiting=sources_pending_ || (loading_ && route.allows(Module::apps));
@@ -295,15 +323,44 @@ void PaletteWindow::update_results(bool preserve) {
             auto* title=new QLabel(content);title->setObjectName("resultTitle");title->setTextFormat(Qt::PlainText);title->setMinimumWidth(0);labels->addWidget(title);
             auto* detail=new QLabel(content);detail->setObjectName("resultDetail");detail->setTextFormat(Qt::PlainText);detail->setProperty("muted",true);
             QFont small_font=detail->font();small_font.setPixelSize(12);detail->setFont(small_font);detail->setMinimumWidth(0);labels->addWidget(detail);
-            horizontal->addLayout(labels,1);list_->setItemWidget(item,content);
+            horizontal->addLayout(labels,1);
+            // Computed results always occupy the first, reusable row.
+            if(i==0){
+                copy_button_=new QToolButton(content);
+                copy_button_->setObjectName("copyResult");
+                copy_button_->setText("Copy");
+                copy_button_->setAccessibleName("Copy result");
+                copy_button_->setToolTip("Copy full result (Enter)");
+                copy_button_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+                copy_button_->setCursor(Qt::PointingHandCursor);
+                copy_button_->setFocusPolicy(Qt::TabFocus);
+                copy_button_->installEventFilter(this);
+                horizontal->addWidget(copy_button_);
+                connect(copy_button_,&QToolButton::clicked,this,[this]{
+                    if(rows_.empty() || !rows_.front().copy)return;
+                    list_->setCurrentRow(0);
+                    activate();
+                });
+            }
+            list_->setItemWidget(item,content);
+            if(i==0){setTabOrder(list_,copy_button_);setTabOrder(copy_button_,settings_button_);}
         }
         item->setData(Qt::UserRole,qs(row.title));item->setToolTip(qs(row.title)+"\n"+qs(row.detail));
         item->setData(Qt::AccessibleTextRole,qs(row.title)+" "+qs(row.detail));
         auto* content=list_->itemWidget(item);auto* title=content->findChild<QLabel*>("resultTitle");auto* detail=content->findChild<QLabel*>("resultDetail");
+        int text_width=width()-104;
+        if(i==0){
+            content->setAttribute(Qt::WA_TransparentForMouseEvents,!row.copy);
+            copy_button_->setVisible(row.copy);
+            if(row.copy){
+                copy_button_->setIcon(ui_icon(UiIcon::copy));
+                text_width-=copy_button_->sizeHint().width()+content->layout()->spacing();
+            }
+        }
         QFont font=title->font();font.setPixelSize(row.copy?21:15);title->setFont(font);
-        title->setText(title->fontMetrics().elidedText(qs(row.title),Qt::ElideRight,width()-104));
+        title->setText(title->fontMetrics().elidedText(qs(row.title),Qt::ElideRight,text_width));
         detail->setVisible(!row.detail.empty() && row.detail!=L"Application" && row.detail!=L"Enter to copy");
-        detail->setText(detail->fontMetrics().elidedText(qs(row.detail),Qt::ElideMiddle,width()-104));
+        detail->setText(detail->fontMetrics().elidedText(qs(row.detail),Qt::ElideMiddle,text_width));
         if(row.identity==old)selected=static_cast<int>(i);
     }
     list_->setFixedHeight(static_cast<int>(rows_.size())*row_height);list_->setCurrentRow(selected);list_->setUpdatesEnabled(true);
@@ -332,12 +389,48 @@ bool PaletteWindow::clipboard(const std::wstring& value) {
     if(!OpenClipboard(handle())){GlobalFree(memory);return false;}const bool ok=EmptyClipboard()!=FALSE && SetClipboardData(CF_UNICODETEXT,memory)!=nullptr;
     CloseClipboard();if(!ok)GlobalFree(memory);return ok;
 }
+void PaletteWindow::select_manually() {
+    pending_activation_.reset();
+    const int i=list_->currentRow();
+    manual_selection_=i>=0 && static_cast<size_t>(i)<rows_.size() && (rows_[i].app || rows_[i].copy);
+}
+void PaletteWindow::activate_default(ResultAction action) {
+    // A local match can be provisional until the command lookup completes.
+    // Enter skips the typing delay but never blocks the UI thread.
+    if(!manual_selection_ && list_->currentRow()==0 && sources_pending_ && host_ &&
+       !rows_.empty() && (rows_.front().app || rows_.front().identity==L"empty") &&
+       route_query(query_,settings_).allows(Module::paths)){
+        pending_activation_=action;
+        if(source_timer_->isActive()){
+            source_timer_->stop();
+            request_sources();
+        }
+        return;
+    }
+    activate(action);
+}
 void PaletteWindow::activate(ResultAction action) {
+    pending_activation_.reset();
     const int selected=list_->currentRow();if(selected<0 || static_cast<size_t>(selected)>=rows_.size() || launching_)return;
     const auto row=rows_[selected];
-    if(row.copy && action==ResultAction::open){if(clipboard(row.copy_text))dismiss(true);else set_notice("Clipboard is busy. Press Enter to try again.");}
+    if(row.copy && action==ResultAction::open){
+        if(clipboard(row.copy_text))dismiss(true);
+        else {
+            edit_->setFocus();
+            set_notice("Clipboard is busy. Press Enter to try again.");
+        }
+    }
     else if(row.app){if(!supports_action(*row.app,action)){set_notice("This action is unavailable for this result.");return;}launching_=true;set_notice("Opening "+qs(row.title)+"...");const auto app=*row.app;
-        worker_.enqueue([this,app,action](std::stop_token stop){if(stop.stop_requested())return;LaunchReply reply{};reply.id=app.id;reply.ok=launch_app(app,reply.error,action);
+        worker_.enqueue([this,app,action](std::stop_token stop){
+            if(stop.stop_requested())return;
+            LaunchReply reply;
+            reply.ok=launch_app(app,reply.error,action);
+            if(reply.ok && action!=ResultAction::open_folder){
+                reply.launched=app;
+                reply.launched->use_count=std::min(app.use_count+1,1000000u);
+                reply.launched->last_used=static_cast<std::uint64_t>(std::chrono::system_clock::now().time_since_epoch().count());
+                save_usage(*reply.launched);
+            }
             {std::lock_guard lock(inbox_mutex_);pending_launch_=std::move(reply);}PostMessageW(host_,msg_launch,0,0);},true);
     }
 }
@@ -348,6 +441,7 @@ void PaletteWindow::copy_result_path() {
     if(clipboard(path))dismiss(true);else set_notice("Clipboard is busy. Try again.");
 }
 void PaletteWindow::show_actions(const QPoint& point) {
+    select_manually();
     const int selected=list_->currentRow();if(selected<0 || static_cast<size_t>(selected)>=rows_.size())return;
     const auto row=rows_[selected];if(!row.app && !row.copy)return;
     const auto select_result=[this,identity=row.identity]{for(size_t i=0;i<rows_.size();++i)if(rows_[i].identity==identity){list_->setCurrentRow(static_cast<int>(i));return true;}return false;};
@@ -412,6 +506,8 @@ void PaletteWindow::request_icons() {
     });
 }
 void PaletteWindow::schedule_sources() {
+    manual_selection_=false;
+    pending_activation_.reset();
     currency_timer_->stop();
     ++source_generation_;source_timer_->stop();source_results_.clear();everything_available_=true;
     const auto route=route_query(query_,settings_);
@@ -434,7 +530,10 @@ void PaletteWindow::request_sources() {
         if(cancelled())return;SourceReply reply{generation,{}};
         const auto route=route_query(query,settings);
         const auto everything=route_everything(query,settings);
-        if(route.allows(Module::paths))reply.entries=path_results(route.text);
+        if(route.allows(Module::paths)){
+            reply.entries=path_results(route.text);
+            if(!reply.entries.empty())load_usage(reply.entries);
+        }
         if(cancelled())return;
         const auto publish=[this](SourceReply ready){
             {std::lock_guard lock(inbox_mutex_);pending_sources_=std::move(ready);}PostMessageW(host_,msg_sources,0,0);
@@ -442,12 +541,14 @@ void PaletteWindow::request_sources() {
         if(everything.enabled){
             if(!reply.entries.empty()){reply.pending=true;publish(reply);reply.pending=false;}
             auto files=query_everything(everything_window(),everything.text,cancelled);reply.everything_available=files.available;
+            if(!files.entries.empty())load_usage(files.entries);
             for(auto& entry:files.entries)reply.entries.push_back(std::move(entry));}
         if(cancelled())return;
         publish(std::move(reply));
     });
 }
 void PaletteWindow::edit_settings() {
+    pending_activation_.reset();
     settings_open_=true;unregister_bindings();
     if(!keyboard_->suspend()){hotkey_registered_=register_bindings(settings_);settings_open_=false;set_notice("Could not pause keyboard shortcuts. Try Settings again.");return;}
     Settings draft=settings_;
@@ -455,7 +556,7 @@ void PaletteWindow::edit_settings() {
         std::wstring error;const bool registered=register_bindings(draft);if(!registered)error=L"That shortcut is already in use. Choose another.";
         bool hook=false;if(registered){hook=keyboard_->start(draft.left_win,draft.right_win,all_hotkeys(draft));if(!hook)error=L"Could not install the Windows-key hook.";}
         const bool login=registered && hook && set_start_at_login(draft.start_at_login,error);
-        if(login && save_settings(draft,error)){settings_=std::move(draft);aliases_=alias_entries(settings_);updater_->set_automatic(settings_.automatic_updates);hotkey_registered_=true;set_notice({});schedule_sources();update_results();request_catalog();}
+        if(login && save_settings(draft,error)){settings_=std::move(draft);aliases_=alias_entries(settings_);load_usage(aliases_);updater_->set_automatic(settings_.automatic_updates);hotkey_registered_=true;set_notice({});schedule_sources();update_results();request_catalog();}
         else {unregister_bindings();hotkey_registered_=register_bindings(settings_);keyboard_->start(settings_.left_win,settings_.right_win,all_hotkeys(settings_));
             if(login && draft.start_at_login!=settings_.start_at_login){std::wstring ignored;set_start_at_login(settings_.start_at_login,ignored);}
             QMessageBox::warning(this,"Settings could not be saved",qs(error));}
@@ -480,9 +581,14 @@ LRESULT PaletteWindow::message(UINT message,WPARAM w,LPARAM l) {
     case msg_sources:{
         std::optional<SourceReply> reply;{std::lock_guard lock(inbox_mutex_);reply=std::move(pending_sources_);pending_sources_.reset();}
         if(reply && reply->generation==source_generation_.load()){
-            const bool select_direct=list_->currentRow()==0 && !reply->entries.empty() && reply->entries.front().source==SearchSource::path;
             source_results_=std::move(reply->entries);everything_available_=reply->everything_available;sources_pending_=reply->pending;
-            update_results(!select_direct);
+            update_results(true);
+            if(pending_activation_ && !sources_pending_){
+                const auto action=*pending_activation_;
+                pending_activation_.reset();
+                if(isVisible() && !rows_.empty() && rows_.front().app && rows_.front().app->source!=SearchSource::file)
+                    activate(action);
+            }
         }return 0;}
     case msg_invoke:case WM_HOTKEY:
         if(isVisible()&&!settings_open_)dismiss(true);
@@ -522,7 +628,18 @@ LRESULT PaletteWindow::message(UINT message,WPARAM w,LPARAM l) {
         return 0;}
     case msg_launch:{
         std::optional<LaunchReply> reply;{std::lock_guard lock(inbox_mutex_);reply=std::move(pending_launch_);pending_launch_.reset();}launching_=false;
-        if(reply && reply->ok){for(auto& app:apps_)if(app.id==reply->id){app.use_count=std::min(app.use_count+1,1000000u);app.last_used=static_cast<std::uint64_t>(std::chrono::system_clock::now().time_since_epoch().count());const auto updated=app;worker_.enqueue([updated](std::stop_token){save_usage(updated);});break;}set_notice({});dismiss();}
+        if(reply && reply->ok){
+            if(reply->launched){
+                const auto& launched=*reply->launched;
+                for(auto* entries:{&apps_,&aliases_,&settings_pages_,&source_results_}){
+                    for(auto& entry:*entries)if(entry.id==launched.id){
+                        entry.use_count=launched.use_count;
+                        entry.last_used=launched.last_used;
+                    }
+                }
+            }
+            set_notice({});dismiss();
+        }
         else if(reply){show();set_notice("Could not open: "+qs(reply->error));}return 0;}
     case msg_shell:{PIDLIST_ABSOLUTE* changed=nullptr;LONG event=0;const auto lock=SHChangeNotification_Lock(reinterpret_cast<HANDLE>(w),static_cast<DWORD>(l),&changed,&event);if(lock)SHChangeNotification_Unlock(lock);if(!refresh_timer_->isActive())refresh_timer_->start();return 0;}
     }

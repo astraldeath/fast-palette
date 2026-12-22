@@ -1,4 +1,6 @@
 #include "conversions.hpp"
+#include "decimal.hpp"
+#include "fractions.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -9,7 +11,7 @@
 
 namespace palette {
 namespace {
-enum class Dimension { length, mass, temperature, time, storage, rate };
+enum class Dimension { length, mass, temperature, time, storage, rate, speed, area, volume };
 struct Unit { std::wstring alias, label; Dimension dimension; double scale, offset = 0; bool mixed = false; };
 std::wstring lower(std::wstring_view s) {
     std::wstring r(s);
@@ -41,28 +43,76 @@ const std::vector<Unit>& units() {
         add(L"yd|yard|yards", L"yd", Dimension::length, .9144);
         add(L"mi|mile|miles", L"mi", Dimension::length, 1609.344);
         add(L"ftin|feet and inches|ft+in", L"ftin", Dimension::length, .0254, 0, true);
+        add(L"mph|mi/h|miles per hour|mile per hour", L"mph", Dimension::speed, .44704);
+        add(L"km/h|kmh|kph|kilometer per hour|kilometre per hour|kilometers per hour|kilometres per hour", L"km/h", Dimension::speed, 1.0/3.6);
+        add(L"m/s|mps|meter per second|metre per second|meters per second|metres per second", L"m/s", Dimension::speed, 1);
+        add(L"ft/s|fps|foot per second|feet per second", L"ft/s", Dimension::speed, .3048);
+        add(L"kn|kt|kts|knot|knots", L"kn", Dimension::speed, 1852.0/3600);
+        add(L"mm²|mm2|sqmm|sq mm|square millimeter|square millimetre|square millimeters|square millimetres", L"mm²", Dimension::area, 1e-6);
+        add(L"cm²|cm2|sqcm|sq cm|square centimeter|square centimetre|square centimeters|square centimetres", L"cm²", Dimension::area, 1e-4);
+        add(L"m²|m2|sqm|sq m|square meter|square meters|square metre|square metres", L"m²", Dimension::area, 1);
+        add(L"km²|km2|sqkm|sq km|square kilometer|square kilometre|square kilometers|square kilometres", L"km²", Dimension::area, 1e6);
+        add(L"in²|in2|sqin|sq in|square inch|square inches", L"in²", Dimension::area, .00064516);
+        add(L"ft²|ft2|sqft|sq ft|square foot|square feet", L"ft²", Dimension::area, .09290304);
+        add(L"yd²|yd2|sqyd|sq yd|square yard|square yards", L"yd²", Dimension::area, .83612736);
+        add(L"mi²|mi2|sqmi|sq mi|square mile|square miles", L"mi²", Dimension::area, 2589988.110336);
+        add(L"acre|acres|ac", L"acres", Dimension::area, 4046.8564224);
+        add(L"ha|hectare|hectares", L"ha", Dimension::area, 10000);
+        add(L"ml|milliliter|milliliters|millilitre|millilitres|cm³|cm3|cc|cubic centimeter|cubic centimeters|cubic centimetre|cubic centimetres", L"mL", Dimension::volume, .001);
+        add(L"l|liter|liters|litre|litres", L"L", Dimension::volume, 1);
+        add(L"m³|m3|cubic meter|cubic metre|cubic meters|cubic metres", L"m³", Dimension::volume, 1000);
+        add(L"ft³|ft3|cubic feet|cubic foot", L"ft³", Dimension::volume, 28.316846592);
+        constexpr double gallon=3.785411784;
+        add(L"gal|gallon|gallons|us gal|us gallon|us gallons", L"US gal", Dimension::volume, gallon);
+        add(L"imperial gal|uk gal|imp gal|uk gallon|uk gallons|imperial gallon|imperial gallons", L"UK gal", Dimension::volume, 4.54609);
+        add(L"qt|quart|quarts|us qt|us quart|us quarts", L"US qt", Dimension::volume, gallon/4);
+        add(L"pt|pint|pints|us pt|us pint|us pints", L"US pt", Dimension::volume, gallon/8);
+        add(L"cup|cups|us cup|us cups", L"US cup", Dimension::volume, gallon/16);
+        add(L"metric cup|metric cups", L"metric cup", Dimension::volume, .25);
+        add(L"imperial cup|imperial cups|uk cup|uk cups", L"UK cup", Dimension::volume, 4.54609/16);
+        add(L"fl oz|floz|fluid ounce|fluid ounces|us fl oz", L"US fl oz", Dimension::volume, gallon/128);
+        add(L"tbsp|tablespoon|tablespoons|us tbsp", L"US tbsp", Dimension::volume, gallon/256);
+        add(L"tsp|teaspoon|teaspoons|us tsp", L"US tsp", Dimension::volume, gallon/768);
+        add(L"mg|milligram|milligrams", L"mg", Dimension::mass, .000001);
+        add(L"mcg|µg|μg|microgram|micrograms", L"µg", Dimension::mass, 1e-9);
+        add(L"st|stone|stones", L"st", Dimension::mass, 6.35029318);
+        add(L"tonne|tonnes|metric ton|metric tons", L"tonne", Dimension::mass, 1000);
+        add(L"ton|tons|short ton|short tons|us ton|us tons", L"US ton", Dimension::mass, 907.18474);
         add(L"g|gram|grams", L"g", Dimension::mass, .001);
         add(L"kg|kilogram|kilograms", L"kg", Dimension::mass, 1);
         add(L"lb|lbs|pound|pounds", L"lb", Dimension::mass, .45359237);
         add(L"oz|ounce|ounces", L"oz", Dimension::mass, .028349523125);
-        add(L"c|celsius|°c", L"C", Dimension::temperature, 1, 273.15);
-        add(L"f|fahrenheit|°f", L"F", Dimension::temperature, 5.0 / 9, 255.37222222222222);
+        add(L"c|celsius|°c|deg c", L"C", Dimension::temperature, 1, 273.15);
+        add(L"f|fahrenheit|°f|deg f", L"F", Dimension::temperature, 5.0 / 9, 255.37222222222222);
         add(L"k|kelvin", L"K", Dimension::temperature, 1);
         add(L"ms|millisecond|milliseconds", L"ms", Dimension::time, .001);
-        add(L"s|sec|second|seconds", L"s", Dimension::time, 1);
-        add(L"min|minute|minutes", L"min", Dimension::time, 60);
-        add(L"h|hr|hour|hours", L"h", Dimension::time, 3600);
+        add(L"ns|nanosecond|nanoseconds", L"ns", Dimension::time, 1e-9);
+        add(L"us|µs|μs|microsecond|microseconds", L"µs", Dimension::time, 1e-6);
+        add(L"s|sec|secs|second|seconds", L"s", Dimension::time, 1);
+        add(L"min|mins|minute|minutes", L"min", Dimension::time, 60);
+        add(L"h|hr|hrs|hour|hours", L"h", Dimension::time, 3600);
         add(L"d|day|days", L"d", Dimension::time, 86400);
+        add(L"w|wk|wks|week|weeks", L"wk", Dimension::time, 604800);
         add(L"b|byte|bytes", L"B", Dimension::storage, 1);
         add(L"kb|kilobyte|kilobytes", L"KB", Dimension::storage, 1e3);
         add(L"mb|megabyte|megabytes", L"MB", Dimension::storage, 1e6);
         add(L"gb|gigabyte|gigabytes", L"GB", Dimension::storage, 1e9);
         add(L"tb|terabyte|terabytes", L"TB", Dimension::storage, 1e12);
-        add(L"kib", L"KiB", Dimension::storage, 1024);
-        add(L"mib", L"MiB", Dimension::storage, 1048576);
-        add(L"gib", L"GiB", Dimension::storage, 1073741824);
-        add(L"tib", L"TiB", Dimension::storage, 1099511627776.0);
-        for (auto [prefix, scale] : {std::pair{L"", 1.0}, {L"k", 1e3}, {L"m", 1e6}, {L"g", 1e9}, {L"t", 1e12}}) {
+        add(L"bit|bits", L"bits", Dimension::storage, .125);
+        add(L"kbit|kilobit|kilobits", L"kbit", Dimension::storage, 125);
+        add(L"mbit|megabit|megabits", L"Mbit", Dimension::storage, 125000);
+        add(L"gbit|gigabit|gigabits", L"Gbit", Dimension::storage, 125000000);
+        add(L"tbit|terabit|terabits", L"Tbit", Dimension::storage, 125000000000.0);
+        add(L"kib|kibibyte|kibibytes", L"KiB", Dimension::storage, 1024);
+        add(L"mib|mebibyte|mebibytes", L"MiB", Dimension::storage, 1048576);
+        add(L"gib|gibibyte|gibibytes", L"GiB", Dimension::storage, 1073741824);
+        add(L"tib|tebibyte|tebibytes", L"TiB", Dimension::storage, 1099511627776.0);
+        add(L"kibit|kibits|kibibit|kibibits", L"Kibit", Dimension::storage, 128);
+        add(L"mibit|mibits|mebibit|mebibits", L"Mibit", Dimension::storage, 131072);
+        add(L"gibit|gibits|gibibit|gibibits", L"Gibit", Dimension::storage, 134217728);
+        add(L"tibit|tibits|tebibit|tebibits", L"Tibit", Dimension::storage, 137438953472.);
+        for (auto [prefix, scale] : {std::pair{L"", 1.0}, {L"k", 1e3}, {L"m", 1e6}, {L"g", 1e9}, {L"t", 1e12},
+                                    {L"ki",1024.0},{L"mi",1048576.0},{L"gi",1073741824.0},{L"ti",1099511627776.0}}) {
             std::wstring p(prefix), display = p;
             if (!display.empty()) display[0] -= L'a' - L'A';
             add(p + L"bps|" + p + L"b/s", (display + L"bps").c_str(), Dimension::rate, scale);
@@ -73,6 +123,9 @@ const std::vector<Unit>& units() {
 }
 bool lookup(std::wstring_view token, Unit& out) {
     auto folded = lower(trim(token));
+    if(folded==L"ft in" || folded==L"ft and in" || folded==L"feet inches")folded=L"ftin";
+    if(token==L"Gb" || token==L"Mb" || token==L"Kb" || token==L"Tb" ||
+       token==L"Kib" || token==L"Mib" || token==L"Gib" || token==L"Tib")folded+=L"it";
     for (const auto& u : units()) if (folded == u.alias) {
         out = u;
         if (u.dimension == Dimension::rate && token.find(L'B') != token.npos) {
@@ -87,6 +140,7 @@ bool number(std::wstring_view& s, double& value) {
     s = trim(s);
     std::size_t end = 0;
     if (end < s.size() && (s[end] == L'+' || s[end] == L'-')) ++end;
+    if(end==s.size() || (s[end]!=L'.' && (s[end]<L'0' || s[end]>L'9')))return false;
     while (end < s.size() && ((s[end] >= L'0' && s[end] <= L'9') || s[end] == L'.')) ++end;
     if (end < s.size() && (s[end] == L'e' || s[end] == L'E')) {
         ++end;
@@ -105,10 +159,12 @@ bool number(std::wstring_view& s, double& value) {
 }
 bool consume_unit(std::wstring_view& s, Unit& unit) {
     s = trim(s);
+    const auto folded=lower(s);
     std::size_t best = 0;
     for (const auto& u : units()) {
         const auto n = u.alias.size();
-        if (n <= best || n > s.size() || lower(s.substr(0, n)) != u.alias) continue;
+        if (n <= best || !folded.starts_with(u.alias)) continue;
+        if(n<s.size() && u.alias.back()>=L'0' && u.alias.back()<=L'9' && s[n]>=L'0' && s[n]<=L'9')continue;
         if (n < s.size() && ((s[n] >= L'a' && s[n] <= L'z') || (s[n] >= L'A' && s[n] <= L'Z') || s[n] == L'/')) continue;
         best = n;
     }
@@ -116,75 +172,181 @@ bool consume_unit(std::wstring_view& s, Unit& unit) {
     s = trim(s.substr(best));
     return true;
 }
-std::wstring format(double n) {
+std::wstring format(double n, bool preserve_precision=false) {
     if (n == 0) n = 0; // Suppress negative zero without discarding tiny conversions.
+    if(preserve_precision){
+        char buffer[64];
+        const auto result=std::to_chars(buffer,buffer+sizeof(buffer),n);
+        if(result.ec==std::errc{})return std::wstring(buffer,result.ptr);
+    }
     std::wostringstream stream;
     stream.imbue(std::locale::classic());
-    stream << std::setprecision(12) << n;
+    if(std::abs(n)>=0x1p53)stream<<std::setprecision(17);
+    else if(std::trunc(n)==n)stream<<std::fixed<<std::setprecision(0);
+    else stream<<std::setprecision(12);
+    stream << n;
     return stream.str();
 }
 CalcResult fail(CalcStatus status, const wchar_t* message) { return {status, 0, message}; }
+
+// Parse simple and mixed fractions without consuming ordinary calculator input.
+bool amount(std::wstring_view& s,double& value){
+    if(!number(s,value))return false;
+    auto rest=trim(s);
+    double numerator=value;
+    const bool mixed=rest.size()<s.size() && !rest.empty() && rest.front()>=L'0' && rest.front()<=L'9';
+    if(mixed && !number(rest,numerator))return true;
+    rest=trim(rest);
+    if(!rest.starts_with(L"/"))return true;
+    rest.remove_prefix(1);
+    double denominator=0;
+    if(!number(rest,denominator))return true;
+    s=rest;
+    if(!(denominator>0) || !std::isfinite(denominator))value=NAN;
+    else if(mixed)value=std::copysign(std::abs(value)+numerator/denominator,value);
+    else value=numerator/denominator;
+    return true;
+}
+
+std::wstring default_unit(const Unit& source,double input){
+    const auto& label=source.label;
+    switch(source.dimension){
+    case Dimension::length:
+        if(label==L"km")return L"mi";
+        if(label==L"mi")return L"km";
+        if(label==L"yd")return L"m";
+        if(label==L"ft" || label==L"in")return L"cm";
+        if(label==L"mm" || std::abs(input*source.scale)<1)return L"in";
+        return L"ftin";
+    case Dimension::mass:
+        if(label==L"mg" || label==L"µg" || label==L"oz")return L"g";
+        return label==L"kg" ? L"lb" : L"kg";
+    case Dimension::temperature:return label==L"C"?L"F":L"C";
+    case Dimension::time:return label==L"s"?L"min":L"s";
+    case Dimension::storage:
+        if(label.ends_with(L"bit") || label==L"bits")return L"B";
+        return label==L"GB"?L"MB":label==L"GiB"?L"MiB":L"GB";
+    case Dimension::rate:return label.find(L'B')==label.npos?L"MB/s":L"Mbps";
+    case Dimension::speed:return label==L"km/h"?L"mph":L"km/h";
+    case Dimension::area:return label==L"m²"?L"ft²":L"m²";
+    case Dimension::volume:
+        if(label==L"L")return L"US gal";
+        if(label==L"mL")return L"US fl oz";
+        return source.scale<1 ? L"mL" : L"L";
+    }
+    return {};
+}
 }
 
 CalcResult convert_units(std::wstring_view query) {
     if (query.size() > 512) return {};
-    auto remaining = trim(query);
-    double input = 0;
-    if (!number(remaining, input)) return {};
+    std::wstring normalized;
+    for(std::size_t i=0;i<query.size();++i){
+        const auto c=query[i];
+        if(const auto fraction=vulgar_fraction(c);!fraction.empty()){
+            if(i && query[i-1]>=L'0' && query[i-1]<=L'9')normalized+=L' ';
+            normalized+=fraction;
+        }else if(c==L'^' && i+1<query.size() && (query[i+1]==L'2' || query[i+1]==L'3')){
+            normalized+=query[++i]==L'2' ? L'²' : L'³';
+        }else normalized+=c;
+    }
+    for(auto& c:normalized){
+        if(c==L'′' || c==L'’' || c==L'‘')c=L'\'';
+        if(c==L'″' || c==L'”' || c==L'“')c=L'"';
+        if(c==L'−')c=L'-';
+        if(c==L'⁄')c=L'/';
+    }
+    auto remaining = trim(normalized);
+    double input = 1;
+    const bool explicit_amount=amount(remaining,input);
     Unit source, target;
     if (!consume_unit(remaining, source)) return {};
+    if(!explicit_amount && remaining.empty())return {};
     if (source.mixed) return fail(CalcStatus::error, L"Use feet and inches, for example 5 ft 11 in");
     if (!std::isfinite(input)) return fail(CalcStatus::error, L"Invalid number");
-    double base = input * source.scale + source.offset;
-    if (source.label == L"ft" && !remaining.empty() && (remaining.front() == L'.' || (remaining.front() >= L'0' && remaining.front() <= L'9'))) {
-        double inches = 0;
-        Unit inch_unit;
-        if (!number(remaining, inches) || !consume_unit(remaining, inch_unit) || inch_unit.label != L"in" || !std::isfinite(inches))
-            return fail(CalcStatus::error, L"Expected inches after feet");
-        base += (std::signbit(input) ? -1 : 1) * inches * inch_unit.scale;
+    if(source.dimension==Dimension::temperature && input*source.scale+source.offset < -1e-12)
+        return fail(CalcStatus::error,L"Temperature is below absolute zero");
+    double extra=0;
+    double previous=source.scale;
+    while(explicit_amount && !remaining.empty() && (remaining.front()==L'.' || (remaining.front()>=L'0' && remaining.front()<=L'9'))){
+        double part=0;
+        Unit next;
+        if(!amount(remaining,part) || !std::isfinite(part))return fail(CalcStatus::error,L"Invalid number");
+        if(!consume_unit(remaining,next)){
+            if(source.label==L"ft" && previous==source.scale)lookup(L"in",next);
+            else return fail(CalcStatus::incomplete,L"Add a unit to the next measurement");
+        }
+        if(source.alias==L"m" && previous==source.scale && next.dimension==Dimension::time && next.scale<60){
+            lookup(L"min",source);
+            previous=source.scale;
+        }
+        if(source.dimension==Dimension::time && next.label==L"m")lookup(L"min",next);
+        if(next.dimension!=source.dimension || next.scale>=previous || next.mixed ||
+           source.dimension==Dimension::temperature)return fail(CalcStatus::error,L"Use smaller units of the same kind");
+        extra+=part*next.scale;
+        previous=next.scale;
     }
     if (remaining.empty()) {
-        std::wstring destination;
-        switch (source.dimension) {
-        case Dimension::length: destination = (source.label == L"ft" || source.label == L"in" || source.mixed) ? L"cm" : L"ftin"; break;
-        case Dimension::mass: destination = source.label == L"kg" ? L"lb" : L"kg"; break;
-        case Dimension::temperature: destination = source.label == L"C" ? L"F" : L"C"; break;
-        case Dimension::time: destination = source.label == L"s" ? L"min" : L"s"; break;
-        case Dimension::storage: destination = source.label == L"GB" ? L"MB" : source.label == L"GiB" ? L"MiB" : L"GB"; break;
-        case Dimension::rate: destination = source.label.find(L'B') == source.label.npos ? L"MB/s" : L"Mbps"; break;
-        }
-        lookup(destination, target);
+        if(!lookup(default_unit(source,input),target))return {};
     } else {
         bool separator = false;
-        for (auto token : {L"->", L"to", L"in", L"as"}) {
+        for (auto token : {L"->", L"→", L"=", L"to", L"in", L"as"}) {
             const std::wstring_view t(token);
-            if (lower(remaining.substr(0, t.size())) == t && (t == L"->" || remaining.size() == t.size() || remaining[t.size()] == L' ' || remaining[t.size()] == L'\t')) {
+            if (lower(remaining.substr(0, t.size())) == t && (t==L"→" || t==L"=" || t == L"->" || remaining.size() == t.size() || remaining[t.size()] == L' ' || remaining[t.size()] == L'\t')) {
                 remaining = trim(remaining.substr(t.size())); separator = true; break;
             }
         }
+        const auto example=L"Try "+source.label+L" to "+default_unit(source,input);
         if (!separator) {
             for (auto token : {L"to", L"in", L"as", L"->"})
                 if (std::wstring_view(token).starts_with(lower(remaining)))
-                    return fail(CalcStatus::incomplete, L"Finish the conversion");
+                    return {CalcStatus::incomplete,0,L"Finish the conversion",example};
             return {};
         }
-        if (remaining.empty()) return fail(CalcStatus::incomplete, L"Choose a destination unit");
+        if (remaining.empty()) return {CalcStatus::incomplete,0,L"Choose a destination unit",example};
         if (!lookup(remaining, target)) {
-            for (const auto& u : units()) if (u.alias.starts_with(lower(remaining))) return fail(CalcStatus::incomplete, L"Finish the destination unit");
-            return fail(CalcStatus::error, L"Unknown destination unit");
+            // Pound can also mean GBP. Leave non-unit destinations to Currency.
+            if(source.alias==L"pound" || source.alias==L"pounds")return {};
+            const auto partial=lower(remaining);
+            for (const auto& u : units()) if (u.alias.starts_with(partial))
+                return {CalcStatus::incomplete,0,L"Finish the destination unit",example};
+            return {CalcStatus::error,0,L"Unknown destination unit",example};
         }
     }
-    if (source.dimension != target.dimension) return fail(CalcStatus::error, L"Incompatible units");
-    double result = (base - target.offset) / target.scale;
-    if (source.dimension == Dimension::temperature && std::abs(result) < 1e-12) result = 0;
-    if (!std::isfinite(base) || !std::isfinite(result)) return fail(CalcStatus::error, L"Conversion is out of range");
+    // A length destination disambiguates compact heights from square/cubic feet.
+    if(explicit_amount && target.dimension==Dimension::length &&
+       (source.alias==L"ft2" || source.alias==L"ft3") && extra==0){
+        extra=(source.alias.back()-L'0')*.0254;
+        lookup(L"ft",source);
+    }
+    if(source.dimension==Dimension::time && target.alias==L"m")lookup(L"min",target);
+    if(source.alias==L"m" && target.dimension==Dimension::time && extra==0)lookup(L"min",source);
+    if (source.dimension != target.dimension)
+        return {CalcStatus::error,0,L"Incompatible units",L"Try "+source.label+L" to "+default_unit(source,input)};
+    const bool storage=source.dimension==Dimension::storage || source.dimension==Dimension::rate;
+    const double ratio=source.scale/target.scale;
+    double result=(storage ? decimal_product(input,ratio) : input*ratio)+std::copysign(extra/target.scale,input);
+    if(source.dimension==Dimension::temperature && source.label!=target.label){
+        result=(input*source.scale+source.offset-target.offset)/target.scale;
+        if(std::abs(result)<1e-12)result=0;
+    }
+    if(!std::isfinite(result) || (source.dimension!=Dimension::temperature && input!=0 && result==0))
+        return fail(CalcStatus::error,L"Conversion is out of range");
+    std::wstring detail;
+    if(std::abs(input)>=0x1p53 || std::abs(result)>=0x1p53)
+        detail=L"Approximate result";
     if (target.mixed) {
         const double rounded = std::round(std::abs(result) * 100) / 100;
+        if(rounded==0 && result!=0)return {CalcStatus::value,result,format(result)+L" in"};
         if (!std::isfinite(rounded)) return fail(CalcStatus::error, L"Conversion is out of range");
         const double feet = std::floor(rounded / 12);
         const double inches = std::round((rounded - feet * 12) * 100) / 100;
-        return {CalcStatus::value, result, (result < 0 && rounded != 0 ? L"-" : L"") + format(feet) + L" ft " + format(inches) + L" in"};
+        return {CalcStatus::value, result, (result < 0 && rounded != 0 ? L"-" : L"") + format(feet) + L" ft " + format(inches) + L" in",detail};
     }
-    return {CalcStatus::value, result, format(result) + L" " + target.label};
+    if(source.label.starts_with(L"US ") || source.label.starts_with(L"UK ") || source.label==L"metric cup"){
+        if(!detail.empty())detail+=L" · ";
+        detail+=L"Using "+source.label;
+    }
+    return {CalcStatus::value, result, format(result,storage) + L" " + target.label,detail};
 }
 }

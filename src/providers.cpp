@@ -193,6 +193,32 @@ std::vector<AppEntry> path_results(std::wstring_view query) {
     return path_entry(std::move(target),std::wstring(args));
 }
 
+void rank_run_result(std::span<const AppEntry*> matches,std::wstring_view query) {
+    if(matches.size()<2)return;
+    const auto& run=*matches.front();
+    if(run.source!=SearchSource::path || run.is_folder || run.kind!=LaunchKind::executable)return;
+    if(!fold(run.target).ends_with(L".exe")){
+        // Keep an exact name ahead of a non-executable command with inferred arguments.
+        if(!run.arguments.empty() && fold(trim_query(query))==fold(matches[1]->name))
+            std::swap(matches[0],matches[1]);
+        return;
+    }
+
+    // Check the command itself, never a filename in its arguments.
+    query=trim_query(query);
+    if(!run.arguments.empty() && query.ends_with(run.arguments)){
+        query.remove_suffix(run.arguments.size());
+        query=trim_query(query);
+    }
+    if(query.ends_with(L'"'))query.remove_suffix(1);
+    if(fold(query).ends_with(L".exe"))return;
+
+    // The best ordinary match wins ties. Keep the Run option within reach.
+    if(std::any_of(matches.begin()+1,matches.end(),[&](const AppEntry* other){
+        return other->use_count>=run.use_count;
+    }))std::swap(matches[0],matches[1]);
+}
+
 // Everything's documented Unicode IPC v1 format uses DWORD offsets, including on x64.
 // https://www.voidtools.com/support/everything/sdk/ipc/
 std::vector<AppEntry> parse_everything_reply(std::span<const std::byte> bytes) {

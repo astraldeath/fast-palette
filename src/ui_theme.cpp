@@ -54,7 +54,7 @@ void apply_ui_theme() {
         QLabel[role="title"] { font-size:22px; font-weight:600; }
         QLabel[role="section"] { font-size:14px; font-weight:600; }
         QLabel[role="muted"] { color:%3; }
-        QLabel[role="error"] { color:#db9292; }
+        QLabel[role="error"] { color:%8; }
         QLineEdit { background:%5; border:1px solid %4; border-radius:7px; padding:9px 12px; selection-background-color:%6; }
         QLineEdit:focus { border-color:%3; }
         QLineEdit#queryInput { background:transparent; border:none; padding:0; font-size:22px; }
@@ -64,8 +64,14 @@ void apply_ui_theme() {
         QPushButton:focus, QToolButton:focus { border-color:%3; }
         QPushButton:disabled { color:%3; }
         QPushButton#saveButton { background:%1; color:%2; border-color:%1; }
+        QPushButton#saveButton:disabled { background:%5; color:%3; border-color:%4; }
+        QLineEdit:disabled, QCheckBox:disabled { color:%3; }
+        QLineEdit:disabled, QCheckBox::indicator:disabled:unchecked { background:%2; }
         QToolButton#settingsButton { background:transparent; border:none; padding:7px; }
         QToolButton#settingsButton:hover { background:%6; }
+        QToolButton#copyResult { padding:5px 10px; border-radius:6px; }
+        QToolButton#copyResult:hover, QToolButton#copyResult:focus { border-color:%3; background:%5; }
+        QToolButton#copyResult:pressed { background:%2; }
         QListWidget { background:%5; border:1px solid %4; border-radius:7px; padding:4px; outline:none; }
         QListWidget::item { padding:8px; border-radius:5px; }
         QListWidget::item:selected { background:%6; }
@@ -77,13 +83,15 @@ void apply_ui_theme() {
         QCheckBox::indicator:checked { background:%1; border-color:%1; image:url(:/icons/check-%7.png); }
         QCheckBox::indicator:hover, QCheckBox::indicator:focus { border-color:%3; }
         QMenu { background:%2; border:1px solid %4; padding:5px; }
-        QMenu::item { padding:8px 22px; }
-        QMenu::item:selected { background:%6; }
+        QMenu::item { padding:8px 22px; border-radius:5px; }
+        QMenu::item:disabled { color:%3; }
+        QMenu::item:selected:enabled { background:%6; }
+        QMenu::separator { height:1px; background:%4; margin:4px 6px; }
         QScrollBar:vertical { background:transparent; width:8px; margin:0; }
         QScrollBar::handle:vertical { background:%4; border-radius:4px; min-height:24px; }
         QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height:0; }
         QToolTip { background:%5; color:%1; border:1px solid %4; }
-    )").arg(fg,bg,muted,line,surface,hover,dark?"dark":"light"));
+    )").arg(fg,bg,muted,line,surface,hover,dark?"dark":"light",dark?"#efaaaa":"#a82020"));
 }
 QIcon ui_icon(UiIcon kind) {
     static QHash<quint64,QIcon> cache;
@@ -101,6 +109,10 @@ QIcon ui_icon(UiIcon kind) {
         else if(kind==UiIcon::minimize) {p.drawLine(5,12,19,12);}
         else if(kind==UiIcon::maximize) {p.drawRect(QRectF(5,5,14,14));}
         else if(kind==UiIcon::restore) {p.drawRect(QRectF(5,8,11,11));p.drawLine(8,5,19,5);p.drawLine(19,5,19,16);}
+        else if(kind==UiIcon::copy) {
+            p.drawRoundedRect(QRectF(8,8,12,13),2,2);
+            p.drawPolyline(QPolygonF({{5,16},{4,16},{4,3},{16,3},{16,5}}));
+        }
         else if(kind==UiIcon::folder) {p.drawPolygon(QPolygonF({{3,6},{10,6},{12,9},{21,9},{21,20},{3,20}}));}
         else if(kind==UiIcon::file) {p.drawPolygon(QPolygonF({{6,3},{14,3},{19,8},{19,21},{6,21}}));p.drawLine(14,3,14,8);p.drawLine(14,8,19,8);}
         else if(kind==UiIcon::settings) {

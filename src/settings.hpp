@@ -52,6 +52,7 @@ bool valid_everything_prefix(std::wstring_view prefix);
 PrefixRule module_rule(const Settings& settings,Module module);
 void set_module_rule(Settings& settings,Module module,const PrefixRule& rule);
 bool module_enabled(const Settings& settings,Module module);
+bool valid_prefix_rule(Module module,const PrefixRule& rule);
 bool valid_module_settings(const Settings& settings,std::wstring& error);
 bool save_settings(const Settings& settings, std::wstring& error, const wchar_t* key = settings_key);
 bool set_start_at_login(bool enabled, std::wstring& error,

@@ -22,5 +22,6 @@ struct CalcResult {
     CalcStatus status = CalcStatus::none;
     double value = 0;
     std::wstring text;
+    std::wstring detail;
 };
 }

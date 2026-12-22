@@ -41,6 +41,8 @@ private:
     LRESULT message(UINT,WPARAM,LPARAM);
     void update_results(bool preserve=false);
     void update_icons(const std::wstring* changed=nullptr);
+    void select_manually();
+    void activate_default(ResultAction action=ResultAction::open);
     void activate(ResultAction action=ResultAction::open);
     void copy_result_path();
     void show_actions(const QPoint& point);
@@ -59,7 +61,7 @@ private:
     bool clipboard(const std::wstring& text);
     struct Row { std::wstring title,detail; std::optional<AppEntry> app; bool copy=false; std::wstring identity,copy_text; };
     struct SourceReply { std::uint64_t generation; std::vector<AppEntry> entries; bool everything_available=true,pending=false; };
-    struct LaunchReply { bool ok; std::wstring id,error; };
+    struct LaunchReply { bool ok=false; std::wstring error; std::optional<AppEntry> launched; };
     HWND host_=nullptr,previous_=nullptr;
     struct RaisedTaskbar { HWND window; DWORD process; bool topmost; };
     std::vector<RaisedTaskbar> raised_taskbars_;
@@ -68,6 +70,7 @@ private:
     QLabel* footer_=nullptr;
     QLabel* search_icon_=nullptr;
     QToolButton* settings_button_=nullptr;
+    QToolButton* copy_button_=nullptr;
     QSystemTrayIcon* tray_=nullptr;
     QTimer* refresh_timer_=nullptr;
     QTimer* source_timer_=nullptr;
@@ -97,8 +100,11 @@ private:
     std::atomic<std::uint64_t> source_generation_{0};
     std::vector<AppEntry> source_results_;
     bool sources_pending_=false,everything_available_=true;
+    bool manual_selection_=false;
+    std::optional<ResultAction> pending_activation_;
     std::vector<AppEntry> apps_;
     std::vector<AppEntry> aliases_;
+    std::vector<AppEntry> settings_pages_;
     std::vector<Row> rows_;
     std::wstring query_;
     QHash<QString,QIcon> icons_;

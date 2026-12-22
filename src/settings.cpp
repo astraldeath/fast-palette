@@ -10,7 +10,11 @@ DWORD read_dword(HKEY key, const wchar_t* name, DWORD fallback) {
     DWORD value=0, size=sizeof(value);
     return RegGetValueW(key,nullptr,name,RRF_RT_REG_DWORD,nullptr,&value,&size)==ERROR_SUCCESS ? value : fallback;
 }
-std::wstring usage_name(const std::wstring& id) {
+std::wstring usage_name(const AppEntry& app) {
+    // Count the executable across invocations without recording command arguments.
+    std::wstring_view id=app.id;
+    if(app.source==SearchSource::path)id=id.substr(0,id.find(L'|'));
+    if(app.source==SearchSource::alias && id.ends_with(app.arguments))id.remove_suffix(app.arguments.size());
     constexpr wchar_t digits[]=L"0123456789abcdef";
     std::wstring out; out.reserve(id.size()*4);
     for (wchar_t c:id) for (int shift=12;shift>=0;shift-=4) out.push_back(digits[(c>>shift)&15]);
@@ -150,7 +154,7 @@ void load_usage(std::vector<AppEntry>& apps) {
     if (RegOpenKeyExW(HKEY_CURRENT_USER,L"Software\\FastPalette\\Usage",0,KEY_QUERY_VALUE,&key.value)!=ERROR_SUCCESS) return;
     for (auto& app:apps) {
         Usage usage{}; DWORD bytes=sizeof(usage);
-        if (RegGetValueW(key.value,nullptr,usage_name(app.id).c_str(),RRF_RT_REG_BINARY,nullptr,&usage,&bytes)==ERROR_SUCCESS && bytes==sizeof(usage)) {
+        if (RegGetValueW(key.value,nullptr,usage_name(app).c_str(),RRF_RT_REG_BINARY,nullptr,&usage,&bytes)==ERROR_SUCCESS && bytes==sizeof(usage)) {
             app.use_count=static_cast<std::uint32_t>(std::min<std::uint64_t>(usage.count,1000000)); app.last_used=usage.last;
         }
     }
@@ -159,7 +163,7 @@ void save_usage(const AppEntry& app) {
     RegistryKey key;
     if (RegCreateKeyExW(HKEY_CURRENT_USER,L"Software\\FastPalette\\Usage",0,nullptr,0,KEY_SET_VALUE,nullptr,&key.value,nullptr)!=ERROR_SUCCESS) return;
     const Usage usage{app.use_count,app.last_used};
-    RegSetValueExW(key.value,usage_name(app.id).c_str(),0,REG_BINARY,reinterpret_cast<const BYTE*>(&usage),sizeof(usage));
+    RegSetValueExW(key.value,usage_name(app).c_str(),0,REG_BINARY,reinterpret_cast<const BYTE*>(&usage),sizeof(usage));
 }
 std::wstring hotkey_label(const Settings& s) {
     return hotkey_label(Hotkey{s.modifiers,s.key});

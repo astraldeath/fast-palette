@@ -35,11 +35,63 @@ palette::AppEntry app(std::wstring name, std::uint32_t use_count = 0, std::uint6
 }
 
 void calculator_examples() {
+    expect_value(L"log2(8)",3,L"3");
+    expect_value(L"max(-3,min(4,5),2)",4,L"4");
+    expect_value(L"min(7;2;3)",2,L"2");
+    expect_value(L"mod(17,5)",2,L"2");
+    expect_value(L"mod(1,0.1)",0,L"0");
+    expect_value(L"mod(-1.1,0.3)",.1,L".1");
+    expect_value(L"2^62+2^62-1",0x1p63,L"9223372036854775807");
+    expect_value(L"2^63/2-1",0x1p62,L"4611686018427387903");
+    expect_value(L"2^63/-1",-0x1p63,L"-9223372036854775808");
+    expect_value(L"1⁄2",.5,L".5");
+    expect_value(L"17 mod 5 * 3",6,L"6");
+    expect_value(L"-17 mod 5",3,L"3");
+    expect_value(L"2½+¼",2.75,L"2.75");
+    expect_value(L"¾*8",6,L"6");
+    expect_value(L"(-1)^9007199254740993",-1,L"-1");
+    expect_value(L"2^63-1",0x1p63,L"9223372036854775807");
+    expect_value(L"-9223372036854775808",-0x1p63,L"-9223372036854775808");
+    expect_value(L"-2^63+1",-0x1p63,L"-9223372036854775807");
+    expect_value(L"max(9007199254740993,9007199254740992)-2^53",1,L"1");
+    for(auto q:{L"tan(11*pi/2)",L"tan(-39*pi/2)",L"mod(4,0)",L"mod(3)",L"log2(0)",L"max()"})
+        expect(palette::calculate(q).status==palette::CalcStatus::error,"domain or syntax error");
+    expect(palette::calculate(L"tan(pi/2-0.000000000000001)").status==palette::CalcStatus::value,"near pole");
+    for(auto q:{L"sin(30°)+sin(pi/2)",L"sin(pi/2)+sin(30°)"})
+        expect(palette::calculate(q).detail==L"Degrees and radians","mixed angle indicator");
     expect_value(L"2+3*4", 14.0, L"14");
     expect_value(L"-2^2", -4.0, L"-4");
     expect_value(L"2^3^2", 512.0, L"512");
     expect_value(L"2^-2", 0.25, L".25");
     expect_value(L"100+10%", 100.1, L"100.1");
+    expect_value(L"0.1+0.2", 0.3, L".3");
+    expect_value(L"0.3-0.1", 0.2, L".2");
+    expect_value(L"0.1+0.2-0.3", 0.0, L"0");
+    expect_value(L"0.1*0.2",0.02,L".02");
+    expect_value(L"0.3/0.1",3,L"3");
+    expect_value(L"floor(0.29*100)",29,L"29");
+    expect_value(L"ceil(0.07*100)",7,L"7");
+    expect_value(L"trunc(-0.29*100)",-29,L"-29");
+    expect_value(L"floor(0.9999999999999999)",0,L"0");
+    expect_value(L"round(1.005*100)/100",1.01,L"1.01");
+    expect_value(L"round(12.345, 2)",12.35,L"12.35");
+    expect_value(L"√81",9,L"9");
+    expect(palette::calculate(L"abs(-9007199254740993)").text==L"9007199254740993","abs preserves exact integers");
+    expect_value(L"round(-1.555;2)",-1.56,L"-1.56");
+    expect_value(L"round(125,-1)",130,L"130");
+    expect_value(L"15% of 80",12,L"12");
+    expect_value(L"5% OF (10+30)",2,L"2");
+    expect_value(L"3−2×4÷2",-1,L"-1");
+    expect_value(L"2π",2*std::acos(-1.0),L"6.283185307179586");
+    expect_value(L"sin(90°)",1,L"1");
+    expect_value(L"cos(pi/2)",0,L"0");
+    expect_value(L"sin(pi)",0,L"0");
+    expect(palette::calculate(L"9007199254740993").text==L"9007199254740993","large integer preserved");
+    expect(palette::calculate(L"2^53+1").text==L"9007199254740993","integer expression stays exact");
+    expect_value(L"9007199254740993-9007199254740992",1,L"1");
+    for(auto q:{L"tan(pi/2)",L"1e-400",L"1e-300*1e-30",L"round(1.5,2.5)",L"round(1,16)"})
+        expect(palette::calculate(q).status==palette::CalcStatus::error,"undefined or unsupported result rejected");
+    expect_value(L"1.0000000000000002+0", 1.0000000000000002, L"1.0000000000000002");
     expect_value(L"sqrt(81)", 9.0, L"9");
     expect_value(L"ln(e)", 1.0, L"1");
     expect_value(L"log10(100)", 2.0, L"2");
@@ -119,6 +171,11 @@ void calculator_angle_units() {
                "trigonometry respects the selected angle unit");
     };
     check(L"sin(30)", 0.5, true);
+    check(L"floor(sin(30)*2)",1,true);
+    check(L"sin(180)",0,true);
+    expect(palette::calculate(L"tan(90)",true).status==palette::CalcStatus::error,"undefined tangent at 90 degrees");
+    expect(palette::calculate(L"tan(-270°)").status==palette::CalcStatus::error,"explicit degrees override radians");
+    expect(palette::calculate(L"tan(89.9999999)",true).status==palette::CalcStatus::value,"neighboring tangent remains defined");
     check(L"cos(60)", 0.5, true);
     check(L"tan(45)", 1.0, true);
     check(L"asin(.5)", 30.0, true);

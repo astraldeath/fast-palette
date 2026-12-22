@@ -356,9 +356,26 @@ public:
         save_button_->setObjectName(QStringLiteral("saveButton"));
         cancel_button_->setObjectName(QStringLiteral("cancelButton"));
         save_button_->setDefault(true);
-        const auto validate_prefixes=[this]{Settings candidate=draft_;for(size_t i=0;i<module_count;++i)set_module_rule(candidate,static_cast<Module>(i),{module_prefix_[i]->text().toStdWString(),module_only_[i]->isChecked()});
-            std::wstring error;const bool valid=valid_module_settings(candidate,error);save_button_->setEnabled(valid);save_button_->setToolTip(valid?QString{}:QString::fromStdWString(error));};
-        for(size_t i=0;i<module_count;++i){connect(module_prefix_[i],&QLineEdit::textChanged,this,validate_prefixes);connect(module_only_[i],&QCheckBox::toggled,this,validate_prefixes);}
+        auto* prefix_error=new QLabel(footer);
+        prefix_error->setObjectName("prefixError");
+        prefix_error->setProperty("role","error");
+        prefix_error->setWordWrap(true);
+        footer_layout->addWidget(prefix_error);
+        const auto validate_prefixes=[this,prefix_error]{
+            Settings candidate=draft_;
+            read_modules(candidate);
+            std::wstring error;
+            const bool valid=valid_module_settings(candidate,error);
+            save_button_->setEnabled(valid);
+            prefix_error->setText(QString::fromStdWString(error));
+            prefix_error->setVisible(!valid);
+        };
+        for(size_t i=0;i<module_count;++i){
+            connect(module_enabled_[i],&QCheckBox::toggled,this,validate_prefixes);
+            connect(module_prefix_[i],&QLineEdit::textChanged,this,validate_prefixes);
+            connect(module_only_[i],&QCheckBox::toggled,this,validate_prefixes);
+        }
+        validate_prefixes();
         footer_layout->addWidget(buttons);
         root->addWidget(footer);
         setSizeGripEnabled(true);
@@ -468,6 +485,7 @@ protected:
     }
 
     void done(int result) override {
+        if(result==QDialog::Accepted && !save_button_->isEnabled())return;
         if (capture_.active) {
             pending_result_ = result;
             request_capture_stop();
@@ -552,14 +570,27 @@ private:
         }
     }
 
+    void read_modules(Settings& settings) const {
+        bool* enabled[]={&settings.search_apps,&settings.search_calculator,&settings.search_settings,
+            &settings.search_paths,&settings.search_everything,&settings.search_conversions,
+            &settings.search_aliases,&settings.search_currency,&settings.search_timestamps};
+        static_assert(std::size(enabled)==module_count);
+        for(size_t i=0;i<module_count;++i){
+            *enabled[i]=module_enabled_[i]->isChecked();
+            const auto module=static_cast<Module>(i);
+            const PrefixRule rule{module_prefix_[i]->text().toStdWString(),module_only_[i]->isChecked()};
+            // Keep the saved rule if an unfinished edit was disabled.
+            if(*enabled[i] || valid_prefix_rule(module,rule))set_module_rule(settings,module,rule);
+        }
+    }
+
     void finish_dialog(int result) {
         if (result == QDialog::Accepted) {
             draft_.left_win = left_win_->isChecked();
             draft_.right_win = right_win_->isChecked();
             draft_.start_at_login = start_at_login_->isChecked();
             draft_.automatic_updates=automatic_updates_->isChecked();
-            bool* enabled[]={&draft_.search_apps,&draft_.search_calculator,&draft_.search_settings,&draft_.search_paths,&draft_.search_everything,&draft_.search_conversions,&draft_.search_aliases,&draft_.search_currency,&draft_.search_timestamps};
-            for(size_t i=0;i<module_count;++i){*enabled[i]=module_enabled_[i]->isChecked();set_module_rule(draft_,static_cast<Module>(i),{module_prefix_[i]->text().toStdWString(),module_only_[i]->isChecked()});}
+            read_modules(draft_);
             draft_.calculator_degrees=degrees_->isChecked();
         }
         QDialog::done(result);

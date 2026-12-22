@@ -38,7 +38,6 @@ TimestampResult convert_timestamp(QString query,QDateTime now){
         if(date.date().year()<1 || date.date().year()>9999)return invalid();
         return {CalcStatus::value,date.toString(millis%1000?Qt::ISODateWithMs:Qt::ISODate),local?"Local time":"UTC"};
     }
-    if(!target.isEmpty() && !output_unix && !prefixed)return {};
     QDateTime date;
     static const QRegularExpression iso_date("^[0-9]{4}-[0-9]{2}-[0-9]{2}$");
     static const QRegularExpression iso_time("^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ][0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\\.[0-9]{1,3})?)?(?:[Zz]|[+-][0-9]{2}:[0-9]{2})?$");
@@ -49,6 +48,7 @@ TimestampResult convert_timestamp(QString query,QDateTime now){
         if(!zone.match(query).hasMatch())query+='Z';else if(query.endsWith('z'))query[query.size()-1]='Z';
         date=QDateTime::fromString(query,Qt::ISODateWithMs);
     }
+    else if(!output_unix && !prefixed)return {};
     if(!date.isValid() || date.date().year()<1 || date.date().year()>9999)return invalid();
     if(local){date=date.toLocalTime();return {CalcStatus::value,date.toString(Qt::ISODateWithMs),"Local time"};}
     if(target=="date" || target=="utc")return {CalcStatus::value,date.toUTC().toString(Qt::ISODateWithMs),"UTC"};
