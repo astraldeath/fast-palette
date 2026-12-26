@@ -35,6 +35,27 @@ palette::AppEntry app(std::wstring name, std::uint32_t use_count = 0, std::uint6
 }
 
 void calculator_examples() {
+    const auto exact=[](const wchar_t* input,const std::wstring& expected){
+        const auto r=palette::calculate(input);
+        expect(r.status==palette::CalcStatus::value && r.text==expected,"exact large-number result");
+    };
+    exact(L"2^64-1",L"18446744073709551615");
+    exact(L"2^128",L"340282366920938463463374607431768211456");
+    exact(L"1e20+1",L"100000000000000000001");
+    exact(L"10^500+7",L"1"+std::wstring(499,L'0')+L"7");
+    exact(L"10^-500",L"."+std::wstring(499,L'0')+L"1");
+    exact(L"2^-100*2^100",L"1");
+    exact(L"1e-400",L"."+std::wstring(399,L'0')+L"1");
+    const auto huge=palette::calculate(L"1000!");
+    expect(palette::calculate(huge.text+L"+1").text==huge.text.substr(0,huge.text.size()-1)+L"1","large result pastes back");
+    expect(palette::calculate(L"10^500/3").detail==L"Approximate result","large recurring quotient labeled");
+    exact(L"2^1000/2^999",L"2");
+    exact(L"2^100 mod 10",L"6");
+    exact(L"1000!/999!",L"1000");
+    exact(L"123456789012345678901234567890.5+0.25",L"123456789012345678901234567890.75");
+    exact(L"floor(-99999999999999999999.1)",L"-100000000000000000000");
+    exact(L"round(99999999999999999999.995,2)",L"100000000000000000000");
+    expect(palette::calculate(L"10^99999999").status==palette::CalcStatus::error,"expensive power bounded");
     expect_value(L"log2(8)",3,L"3");
     expect_value(L"max(-3,min(4,5),2)",4,L"4");
     expect_value(L"min(7;2;3)",2,L"2");
@@ -89,7 +110,7 @@ void calculator_examples() {
     expect(palette::calculate(L"9007199254740993").text==L"9007199254740993","large integer preserved");
     expect(palette::calculate(L"2^53+1").text==L"9007199254740993","integer expression stays exact");
     expect_value(L"9007199254740993-9007199254740992",1,L"1");
-    for(auto q:{L"tan(pi/2)",L"1e-400",L"1e-300*1e-30",L"round(1.5,2.5)",L"round(1,16)"})
+    for(auto q:{L"tan(pi/2)",L"1e-99999",L"round(1.5,2.5)",L"round(1,16)"})
         expect(palette::calculate(q).status==palette::CalcStatus::error,"undefined or unsupported result rejected");
     expect_value(L"1.0000000000000002+0", 1.0000000000000002, L"1.0000000000000002");
     expect_value(L"sqrt(81)", 9.0, L"9");
@@ -106,9 +127,8 @@ void calculator_examples() {
     expect(large.status == palette::CalcStatus::value &&
            std::abs(large.value / 9.332621544394415e157 - 1.0) < 1e-14,
            "100 factorial produces a finite accurate result");
-    expect(palette::calculate(L"170!").status == palette::CalcStatus::value,
-           "largest representable factorial succeeds");
-    for (auto input : {L"(-1)!", L"2.5!", L"171!", L"1e100!", L"5!!"}) {
+    expect(palette::calculate(L"1000!").text.size()==2568,"large factorial retains every digit");
+    for (auto input : {L"(-1)!", L"2.5!", L"1001!", L"1e100!", L"5!!"}) {
         expect(palette::calculate(input).status == palette::CalcStatus::error,
                "invalid, overflowing, or ambiguous factorial is rejected");
     }
@@ -125,7 +145,7 @@ void calculator_classification_and_bounds() {
            "ordinary app name is not treated as a calculation");
     expect(palette::calculate(L"=wat").status == palette::CalcStatus::error,
            "equals prefix forces calculator errors");
-    expect(palette::calculate(std::wstring(513, L'1')).status == palette::CalcStatus::error,
+    expect(palette::calculate(std::wstring(4097, L'1')).status == palette::CalcStatus::error,
            "overlong expression is bounded");
 
     std::wstring nesting(65, L'(');

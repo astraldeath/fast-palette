@@ -13,6 +13,7 @@
 #include "win_util.hpp"
 #include <QApplication>
 #include <QCloseEvent>
+#include <QCursor>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -171,11 +172,9 @@ void PaletteWindow::show() {
     if(settings_open_)return;
     const auto foreground=GetForegroundWindow();if(foreground!=handle() && foreground!=host_)previous_=foreground;
     if(!query_.empty())edit_->clear();
-    QScreen* target=QGuiApplication::primaryScreen();
-    if(previous_ && IsWindow(previous_)){
-        const auto monitor=MonitorFromWindow(previous_,MONITOR_DEFAULTTONEAREST);MONITORINFOEXW info{};info.cbSize=sizeof(info);
-        if(GetMonitorInfoW(monitor,&info))for(auto* screen:QGuiApplication::screens())if(screen->name()==QString::fromWCharArray(info.szDevice)){target=screen;break;}
-    }
+    // Use Qt's logical coordinates for both cursor and work area on mixed-DPI desktops.
+    QScreen* target=QGuiApplication::screenAt(QCursor::pos());
+    if(!target)target=QGuiApplication::primaryScreen();
     if(!target)return;
     if(windowHandle())windowHandle()->setScreen(target);
     const auto work=target->availableGeometry();

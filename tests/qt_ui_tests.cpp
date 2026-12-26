@@ -3,6 +3,8 @@
 #include "providers.hpp"
 #include "number_format.hpp"
 #include <QApplication>
+#include <QCursor>
+#include <QScreen>
 #include <QTemporaryDir>
 #include <QDir>
 #include <QFile>
@@ -55,6 +57,11 @@ int main(int argc,char** argv) {
         check(results->item(0)->data(Qt::UserRole).toString()==expected,qPrintable(query));
     };
     check_result("15% of 80","12");
+    check_result("2^128",palette::localized_number_result("340282366920938463463374607431768211456"));
+    check_result("1 decade 1 ns to ns",palette::localized_number_result("315569520000000001 ns"));
+    check_result("1 year to days",palette::localized_number_result("365.2425 d"));
+    check(results->item(0)->toolTip().contains("Gregorian average"),"year basis visible");
+    check_result("1ms 2µs 3ns to ns",palette::localized_number_result("1002003 ns"));
     check_result("log2(8)","3");
     check_result("max(2; min(3; 5))","3");
     check_result("17 mod 5","2");
@@ -276,6 +283,27 @@ int main(int argc,char** argv) {
     });
     QTest::keyClick(settings,Qt::Key_Return);
     check(settings_opened,"Enter activates focused Settings button");
+    // Start on a different display when available, without moving the user's pointer.
+    QWidget other;
+    for(auto* screen:QGuiApplication::screens()){
+        if(screen==QGuiApplication::screenAt(QCursor::pos()))continue;
+        other.resize(48,48);
+        other.move(screen->availableGeometry().center());
+        other.show();
+        other.activateWindow();
+        SetForegroundWindow(reinterpret_cast<HWND>(other.winId()));
+        application.processEvents();
+        window.hide();
+        window.move(screen->availableGeometry().center());
+        std::cout<<"Testing palette placement from a second screen, foreground active: "
+                 <<(GetForegroundWindow()==reinterpret_cast<HWND>(other.winId()))<<'\n';
+        break;
+    }
+    window.show();application.processEvents();
+    if(auto* cursorScreen=QGuiApplication::screenAt(QCursor::pos()))
+        check(window.screen()==cursorScreen && cursorScreen->geometry().contains(window.frameGeometry().center()),
+              "palette opens on the cursor screen");
+    other.hide();
     window.hide();
     if(application.arguments().contains("--taskbar-live")){
         HWND host=nullptr;

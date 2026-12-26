@@ -12,6 +12,11 @@ int main(){int failed=0;const auto check=[&](bool ok,const char* name){if(!ok){+
     check(plain_number_result("1e6")=="1000000","copy expands without grouping");
     check(plain_number_result(".25")=="0.25","plain decimal has leading zero");
     check(copy_number_result(".125",de)=="0,125","copy uses local decimal punctuation without grouping");
+    const auto big=QString::fromStdWString(calculate(L"1000!").text);
+    for(const auto& locale:{en,de,fr,hi}){
+        check(normalize_number_input(localized_number_result(big,locale),locale)==big,"grouped large value paste");
+        check(copy_number_result(big,locale)==big,"large integer copy keeps every digit");
+    }
     check(copy_number_result("1.099511627776e12 B",en)=="1099511627776 B","byte copy retains full integer");
     for(const auto& locale:{de,fr,en,hi,QLocale("ar_EG")}){
         for(const QString decimal:{"0.125","1.234","12.345","-0.25","1234567.89"}){

@@ -1,10 +1,10 @@
 #include "core.hpp"
 #include "fractions.hpp"
 #include "decimal.hpp"
+#include "exact_decimal.hpp"
 
 #include <charconv>
 #include <cmath>
-#include <limits>
 #include <numbers>
 #include <optional>
 #include <string>
@@ -13,49 +13,22 @@ namespace palette {
 
 namespace {
 
-constexpr std::size_t kMaximumExpressionLength = 512;
+constexpr std::size_t kMaximumExpressionLength = 4096;
 constexpr unsigned kMaximumNesting = 64;
 
 enum class ParseIssue { none, incomplete, invalid, mathematical, range, precision, tangent, places };
 
-// Work in integer units only when both operands round-trip at the same scale.
-template<class Operation>
-double decimal_operation(double a, double b, Operation apply) {
-    constexpr double limit = 0x1p52;
-    for (double scale = 1; scale <= 1e12; scale *= 10) {
-        if (std::abs(a) >= limit / scale || std::abs(b) >= limit / scale) break;
-        const double x = std::round(a * scale), y = std::round(b * scale);
-        if (x / scale == a && y / scale == b) return apply(x,y) / scale;
-    }
-    return apply(a,b);
-}
-
-double decimal_sum(double a, double b) {
-    return decimal_operation(a,b,[](double x,double y){return x+y;});
-}
-
-// Keep integer literals and integer arithmetic exact through signed 64 bits.
-// Transcendental functions and non-integral operations use floating point.
+// Preserve the decimal token for arithmetic and full-precision copying.
+// Scientific functions and recurring divisions can still use a double.
 struct Number {
     double value;
-    std::optional<std::int64_t> integer;
-    // Retain +2^63 as an intermediate for unary minus and boundary arithmetic.
-    bool positive_boundary=false;
-    static Number boundary(){
-        Number n(0x1p63);
-        n.positive_boundary=true;
-        return n;
-    }
+    std::optional<ExactDecimal> exact;
     Number(double n):value(n) {
-        if(std::abs(n)<=0x1p53 && std::trunc(n)==n)integer=static_cast<std::int64_t>(n);
+        if(std::isfinite(n) && std::abs(n)<=0x1p53 && std::trunc(n)==n)
+            exact=ExactDecimal::from_double(n);
     }
-    static Number exact(std::int64_t n){
-        Number result(static_cast<double>(n));result.integer=n;return result;
-    }
-    bool large_integer() const {
-        constexpr std::int64_t boundary=std::int64_t{1}<<53;
-        return integer && (*integer>boundary || *integer< -boundary);
-    }
+    Number(ExactDecimal n):value(n.approximate()),exact(std::move(n)) {}
+    bool integer() const {return exact && exact->integer();}
     operator double() const {return value;}
 };
 
@@ -82,6 +55,7 @@ public:
 
     ParseIssue issue() const { return issue_; }
     std::wstring detail() const {
+        if(approximate_)return L"Approximate result";
         if(used_degrees_ && used_radians_)return L"Degrees and radians";
         if(used_degrees_)return L"Degrees";
         return used_radians_ ? L"Radians" : L"";
@@ -103,52 +77,39 @@ private:
         return false;
     }
 
-    void finite_or_error(double value) {
-        if (issue_ == ParseIssue::none && !std::isfinite(value)) {
+    void finite_or_error(const Number& result) {
+        if (issue_ == ParseIssue::none && !result.exact && !std::isfinite(result.value))
             issue_ = ParseIssue::mathematical;
-        }
     }
 
-    Number combine(Number a, Number b, wchar_t op) {
+    Number combine(const Number& a, const Number& b, wchar_t op) {
         if(issue_!=ParseIssue::none)return 0.0;
-        if(op==L'/' && b.value==0){issue_=ParseIssue::mathematical;return 0.0;}
-        if(a.positive_boundary || b.positive_boundary){
-            constexpr auto low=std::numeric_limits<std::int64_t>::min();
-            constexpr auto high=std::numeric_limits<std::int64_t>::max();
-            if((op==L'+' || op==L'*') && b.positive_boundary)std::swap(a,b);
-            if(a.positive_boundary && b.positive_boundary && op==L'-')return 0.0;
-            if(a.positive_boundary && b.positive_boundary && op==L'/')return 1.0;
-            if(a.positive_boundary && b.integer){
-                const auto y=*b.integer;
-                if(op==L'-' && y>0)return Number::exact(high-(y-1));
-                if(op==L'+' && y<0)return Number::exact(high+(y+1));
-                if((op==L'+' || op==L'-') && y==0)return a;
-                if(op==L'*' && y==0)return 0.0;
-                if((op==L'*' || op==L'/') && y==1)return a;
-                if((op==L'*' || op==L'/') && y==-1)return Number::exact(low);
-                if(op==L'/' && low%y==0)return Number::exact(-(low/y));
-            }
-            if(op==L'-' && b.positive_boundary && a.integer && *a.integer>=0)
-                return Number::exact(low+*a.integer);
+        if((op==L'/' || op==L'%') && (b.exact ? b.exact->zero() : b.value==0)){
+            issue_=ParseIssue::mathematical;
+            return 0.0;
+        }
+        if(a.exact && b.exact){
+            const auto& x=*a.exact;
+            const auto& y=*b.exact;
+            if(op==L'+')return x+y;
+            if(op==L'-')return x+(-y);
+            if(op==L'*')return x*y;
+            const bool large=std::abs(a.value/b.value)>=0x1p53;
+            if(auto result=x.divide(y,op==L'%',large ? &approximate_ : nullptr))
+                return *result;
+        }
+        if(!std::isfinite(a.value) || !std::isfinite(b.value) ||
+           (a.exact && !a.exact->zero() && a.value==0) ||
+           (b.exact && !b.exact->zero() && b.value==0)){
             issue_=ParseIssue::precision;
             return 0.0;
         }
-        if(a.integer && b.integer){
-            const auto x=*a.integer, y=*b.integer;
-            constexpr auto low=std::numeric_limits<std::int64_t>::min();
-            constexpr auto high=std::numeric_limits<std::int64_t>::max();
-            if(op==L'+' && (y>=0 ? x<=high-y : x>=low-y))return Number::exact(x+y);
-            if(op==L'+' && y>0 && x==high-(y-1))return Number::boundary();
-            if(op==L'-' && (y>=0 ? x>=low+y : x<=high+y))return Number::exact(x-y);
-            if(op==L'/' && !(x==low && y==-1) && x%y==0)return Number::exact(x/y);
-            if(op==L'*' && (x==0 || y==0 || (x>0 ? (y>0 ? x<=high/y : y>=low/x)
-                                                    : (y>0 ? x>=low/y : x>=high/y))))
-                return Number::exact(x*y);
+        if(op==L'+')return a.value+b.value;
+        if(op==L'-')return a.value-b.value;
+        if(op==L'%'){
+            const double r=std::fmod(a.value,b.value);
+            return r && (r<0)!=(b.value<0) ? r+b.value : r;
         }
-        if(a.large_integer() || b.large_integer()){
-            issue_=ParseIssue::precision;return 0.0;
-        }
-        if(op==L'+' || op==L'-')return decimal_sum(a,op==L'+' ? b.value : -b.value);
         const double result=decimal_product(a,b,op==L'/');
         if(result==0 && a.value!=0 && b.value!=0)issue_=ParseIssue::range;
         return result;
@@ -169,20 +130,8 @@ private:
         return left;
     }
 
-    Number modulo(Number x,Number y){
-        if(issue_!=ParseIssue::none)return 0.0;
-        if(y.value==0){issue_=ParseIssue::mathematical;return 0.0;}
-        if(x.integer && y.integer){
-            if(*y.integer==-1)return 0.0; // INT64_MIN % -1 would overflow.
-            auto r=*x.integer % *y.integer;
-            if(r && (r<0)!=(*y.integer<0))r+=*y.integer;
-            return Number::exact(r);
-        }
-        if(x.large_integer() || y.large_integer()){issue_=ParseIssue::precision;return 0.0;}
-        return decimal_operation(x.value,y.value,[](double a,double b){
-            const double r=std::fmod(a,b);
-            return r && (r<0)!=(b<0) ? r+b : r;
-        });
+    Number modulo(const Number& x,const Number& y){
+        return combine(x,y,L'%');
     }
 
     bool consume_mod(){
@@ -219,7 +168,12 @@ private:
 
     Number unary() {
         if(consume(L'√')){
-            const double value=std::sqrt(unary().value);
+            const auto operand=unary();
+            if(operand.exact && operand.value==0 && !operand.exact->zero()){
+                issue_=ParseIssue::precision;
+                return 0.0;
+            }
+            const double value=std::sqrt(operand.value);
             finite_or_error(value);
             return value;
         }
@@ -237,21 +191,31 @@ private:
         if (issue_ == ParseIssue::none && consume(L'^')) {
             const auto exponent = unary();
             if (issue_ == ParseIssue::none) {
-                if(base.integer && *base.integer==-1 && exponent.integer)
-                    return *exponent.integer%2 ? -1.0 : 1.0;
-                if(exponent.integer && *exponent.integer==1)return base;
-                if(exponent.integer && *exponent.integer==0)return 1.0;
-                if(exponent.large_integer() && base.value<0){issue_=ParseIssue::precision;return 0.0;}
+                if(exponent.integer() && exponent.value==0)return 1.0;
+                if(exponent.integer() && exponent.value==1)return base;
+                if(base.exact && exponent.integer()){
+                    if(base.exact->zero() && exponent.value>0)return 0.0;
+                    if(std::abs(base.value)==1 && base.integer())
+                        return base.value<0 && exponent.exact->odd() ? -1.0 : 1.0;
+                    if(std::abs(exponent.value)>16384){issue_=ParseIssue::range;return 0.0;}
+                    auto factor=*base.exact;
+                    auto product=ExactDecimal::one();
+                    bool reciprocal=exponent.value<0;
+                    if(reciprocal){
+                        if(auto inverse=product.divide(factor)){
+                            factor=std::move(*inverse);
+                            reciprocal=false;
+                        }
+                    }
+                    for(auto n=static_cast<unsigned>(std::abs(exponent.value));n;n>>=1){
+                        if(n&1)product=product*factor;
+                        if(n>1)factor=factor*factor;
+                    }
+                    return reciprocal ? combine(1.0,product,L'/') : Number(std::move(product));
+                }
                 const auto result=std::pow(base.value,exponent.value);
                 if(result==0 && base.value!=0)issue_=ParseIssue::range;
-                if(base.integer && exponent.integer && exponent.value>=0 && exponent.value<=63 && std::abs(result)<0x1p63){
-                    std::int64_t product=1;
-                    for(int i=0;i<*exponent.integer;++i)product*=*base.integer;
-                    base=Number::exact(product);
-                }else if(base.integer && exponent.integer && exponent.value>0 && exponent.value<=63 &&
-                         std::abs(result)==0x1p63){
-                    base=result<0 ? Number::exact(std::numeric_limits<std::int64_t>::min()) : Number::boundary();
-                }else base=result;
+                base=result;
                 finite_or_error(base);
             }
         }
@@ -276,14 +240,14 @@ private:
                     issue_ = ParseIssue::invalid;
                     break;
                 }
-                if (!std::isfinite(value) || value < 0.0 || value > 170.0 || std::trunc(value) != value) {
+                if (!value.integer() || value.value<0 || value.value>1000) {
                     issue_ = ParseIssue::mathematical;
                     break;
                 }
-                const unsigned operand = static_cast<unsigned>(value);
-                double product=1;
-                for (unsigned factor = 2; factor <= operand; ++factor) product*=factor;
-                value=product;
+                auto product=ExactDecimal::one();
+                for(unsigned factor=2;factor<=static_cast<unsigned>(value.value);++factor)
+                    product=product*ExactDecimal::from_double(factor);
+                value=Number(std::move(product));
             } else {
                 break;
             }
@@ -366,26 +330,7 @@ private:
             }
         }
 
-        const std::wstring token(input_.substr(start, position_ - start));
-        if(token.find_first_of(L".eE")==std::wstring::npos){
-            if(token==L"9223372036854775808")return Number::boundary();
-            std::int64_t integer=0;
-            for(const auto c:token){
-                const auto digit=c-L'0';
-                if(integer>(std::numeric_limits<std::int64_t>::max()-digit)/10){
-                    issue_=ParseIssue::precision;return 0.0;
-                }
-                integer=integer*10+digit;
-            }
-            return Number::exact(integer);
-        }
-        wchar_t* end = nullptr;
-        const double value = std::wcstod(token.c_str(), &end);
-        if (!end || *end != L'\0' || !std::isfinite(value) ||
-            (value==0 && token.substr(0,token.find_first_of(L"eE")).find_first_of(L"123456789")!=token.npos)) {
-            issue_ = ParseIssue::range;
-        }
-        return value;
+        return ExactDecimal::parse(input_.substr(start,position_-start));
     }
 
     Number identifier() {
@@ -427,8 +372,8 @@ private:
                     operand=modulo(operand,other);
                     break;
                 }
-                const bool less=operand.integer && other.integer ?
-                    *other.integer<*operand.integer : other.value<operand.value;
+                const bool less=operand.exact && other.exact ?
+                    *other.exact<*operand.exact : other.value<operand.value;
                 if(less==(name==L"min"))operand=other;
             }
             if(!multiple && issue_==ParseIssue::none)
@@ -441,8 +386,8 @@ private:
         if(name==L"round" && (consume(L',') || consume(L';'))){
             const auto precision=additive();
             if(issue_==ParseIssue::none){
-                if(!precision.integer || std::abs(precision.value)>15)issue_=ParseIssue::places;
-                else places=static_cast<int>(*precision.integer);
+                if(!precision.integer() || std::abs(precision.value)>15)issue_=ParseIssue::places;
+                else places=static_cast<int>(precision.value);
             }
         }
         if (issue_ == ParseIssue::none && !consume(L')')) {
@@ -454,12 +399,15 @@ private:
         }
 
         if(aggregate || name==L"mod")return operand;
-        if(operand.integer){
-            if(name==L"floor" || name==L"ceil" || name==L"trunc" || (name==L"round" && places>=0))
-                return operand;
-            if(name==L"abs")return *operand.integer<0 ? combine(0.0,operand,L'-') : operand;
+        if(operand.exact){
+            if(name==L"floor" || name==L"ceil" || name==L"trunc" || name==L"round")
+                return operand.exact->rounded(places,name);
+            if(name==L"abs")return operand.exact->negative() ? -*operand.exact : *operand.exact;
+            if(!std::isfinite(argument) || (argument==0 && !operand.exact->zero())){
+                issue_=ParseIssue::precision;
+                return 0.0;
+            }
         }
-        if(operand.large_integer()){issue_=ParseIssue::precision;return 0.0;}
         double value = 0.0;
         const bool degrees=degree_sign || degrees_;
         if(direct || name==L"asin" || name==L"acos" || name==L"atan"){
@@ -520,6 +468,7 @@ private:
     }
 
     std::wstring_view input_;
+    bool approximate_=false;
     bool used_degrees_=false;
     bool used_radians_=false;
     bool degrees_;
@@ -570,7 +519,9 @@ CalcResult calculate(std::wstring_view expression, bool degrees) {
         expression.remove_prefix(first + 1);
     }
 
-    if (expression.size() > kMaximumExpressionLength) {
+    // Allow long pasted numbers while still bounding recursive operators.
+    if (expression.size() > kMaximumExpressionLength ||
+        std::count_if(expression.begin(),expression.end(),[](wchar_t c){return !iswdigit(c);})>512) {
         return {CalcStatus::error, 0.0, L"Expression is too long"};
     }
     std::wstring normalized;
@@ -583,18 +534,30 @@ CalcResult calculate(std::wstring_view expression, bool degrees) {
     }
     if(!forced && !starts_as_calculation(expression))return {};
     Parser parser(expression, degrees);
-    const auto value = parser.parse();
+    Number value(0.0);
+    try {
+        value=parser.parse();
+    } catch(const std::length_error&) {
+        return {CalcStatus::error,0,L"Result exceeds the 4,096-digit limit"};
+    }
     switch (parser.issue()) {
     case ParseIssue::none: {
-        if(value.positive_boundary)return {CalcStatus::error,0,L"Integer exceeds supported precision"};
         auto detail=parser.detail();
-        if(!value.integer && std::abs(value.value)>0x1p53)detail=L"Approximate result";
-        return {CalcStatus::value,value.value,value.integer?std::to_wstring(*value.integer):format_value(value),detail};
+        if(value.exact){
+            auto text=value.exact->text();
+            if(text.starts_with(L"0."))text.erase(0,1);
+            if(text.starts_with(L"-0."))text.erase(1,1);
+            if(detail.empty() && value.integer() && text.size()>24)
+                detail=std::to_wstring(text.size()-value.exact->negative())+L" digits · Enter to copy";
+            return {CalcStatus::value,value.value,std::move(text),detail};
+        }
+        if(std::abs(value.value)>0x1p53)detail=L"Approximate result";
+        return {CalcStatus::value,value.value,format_value(value),detail};
     }
     case ParseIssue::range:
         return {CalcStatus::error,0,L"Number is out of range"};
     case ParseIssue::precision:
-        return {CalcStatus::error,0,L"Integer exceeds supported precision"};
+        return {CalcStatus::error,0,L"Number exceeds this operation’s precision"};
     case ParseIssue::tangent:
         return {CalcStatus::error,0,L"Undefined tangent",parser.detail()};
     case ParseIssue::places:

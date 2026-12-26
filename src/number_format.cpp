@@ -106,6 +106,15 @@ QString normalize_number_input(const QString& input,const QLocale& locale){
             const auto& selected=valid?locale:english;
             if(!valid)english.toDouble(number,&valid);
             if(valid){number.remove(selected.groupSeparator());number.replace(selected.decimalPoint(),".");}
+            else if(number.size()>300){
+                // QLocale::toDouble rejects an otherwise valid grouped number
+                // outside the double range. Validate via our own display format.
+                auto plain=number;
+                plain.remove(locale.groupSeparator());
+                plain.replace(locale.decimalPoint(),".");
+                if(plain.count('.')<=1 && localized_number_result(plain,locale)==number)
+                    number=plain;
+            }
         }
         output+=normalized.mid(position,match.capturedStart()-position)+number;position=match.capturedEnd();
     }
