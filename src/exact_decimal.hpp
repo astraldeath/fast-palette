@@ -113,6 +113,51 @@ public:
     bool integer() const { return scale_ == 0; }
     bool negative() const { return negative_; }
     bool odd() const { return integer() && (digits_.back() - '0') % 2; }
+    int exponent() const { return static_cast<int>(digits_.size()) - 1 - scale_; }
+    double mantissa() const {
+        return ExactDecimal(digits_, static_cast<int>(digits_.size()) - 1, false).approximate();
+    }
+
+    // Bring down two decimal digits at a time. The next digit d adds
+    // (20 * root + d) * d to the square, so successive trials differ by 2.
+    ExactDecimal square_root(bool& approximate) const {
+        if (zero()) return {};
+        auto pairs = digits_;
+        if (scale_ % 2) pairs += '0';
+        if (pairs.size() % 2) pairs.insert(0, 1, '0');
+        std::string root, remainder = "0", twice = "0";
+        auto add = [](std::string& s, int carry) {
+            for (auto i = s.size(); i && carry; ) {
+                auto& c = s[--i];
+                carry += c - '0';
+                c = static_cast<char>('0' + carry % 10);
+                carry /= 10;
+            }
+            if (carry) s.insert(0, std::to_string(carry));
+        };
+        int scale = (scale_ + 1) / 2;
+        for (size_t i = 0; i < pairs.size() || remainder != "0"; i += 2) {
+            if (i < pairs.size()) remainder.append(pairs, i, 2);
+            else {
+                if (i >= pairs.size() + 64) { approximate = true; break; }
+                remainder += "00";
+                ++scale;
+            }
+            strip(remainder);
+            if (twice != "0") twice += '0';
+            auto trial = twice;
+            add(trial, 1);
+            int digit = 0;
+            while (compare(remainder, trial) >= 0) {
+                subtract(remainder, trial);
+                add(trial, 2);
+                ++digit;
+            }
+            add(twice, 2 * digit);
+            root += static_cast<char>('0' + digit);
+        }
+        return ExactDecimal(std::move(root), scale, false);
+    }
     std::wstring text() const {
         std::wstring out(digits_.begin(), digits_.end());
         if (scale_) {
@@ -204,9 +249,13 @@ public:
             return !r.zero() && negative_ != by.negative_ ? r + by : r;
         }
         int places = 0;
+        const int leading = std::max(0, by.exponent() - exponent());
+        const int available = std::min(limit, limit - std::max(0, exponent() - by.exponent() + 1));
+        const int max_places = std::min(available, leading + 64);
         while (remainder != "0") {
-            if (places >= 64 + std::max(0, scale_ - by.scale_)) {
+            if (places >= max_places) {
                 if (!approximate) return std::nullopt;
+                if (quotient.find_first_not_of('0') == quotient.npos) throw std::length_error("quotient");
                 *approximate = true;
                 break;
             }
@@ -226,5 +275,17 @@ public:
         if (up) whole = whole + one();
         return ExactDecimal(whole.digits_, places, negative_);
     }
+};
+
+// Keep the original ratio when a decimal expansion would have to be rounded.
+struct DecimalRatio {
+    ExactDecimal numerator;
+    ExactDecimal denominator = ExactDecimal::one();
+
+    DecimalRatio operator+(const DecimalRatio& b) const {
+        return {numerator*b.denominator + b.numerator*denominator, denominator*b.denominator};
+    }
+    DecimalRatio operator-() const { return {-numerator, denominator}; }
+    DecimalRatio scaled(const ExactDecimal& factor) const { return {numerator*factor, denominator}; }
 };
 } // namespace palette

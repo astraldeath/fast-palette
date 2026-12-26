@@ -45,6 +45,17 @@ void calculator_examples() {
     exact(L"10^500+7",L"1"+std::wstring(499,L'0')+L"7");
     exact(L"10^-500",L"."+std::wstring(499,L'0')+L"1");
     exact(L"2^-100*2^100",L"1");
+    exact(L"1e-400^0.5",L"."+std::wstring(199,L'0')+L"1");
+    exact(L"sqrt(10^400)",L"1"+std::wstring(200,L'0'));
+    exact(L"√(9*10^800)",L"3"+std::wstring(400,L'0'));
+    exact(L"log10(10^500)",L"500");
+    exact(L"log(1e-500)",L"-500");
+    exact(L"round(9007199254740993+1/3-9007199254740993,10)",L".3333333333");
+    exact(L"(10^500+1/3-10^500)*3",L"1");
+    exact(L"10^100/3*3-10^100",L"0");
+    exact(L"10^30+pi-10^30",L"3.141592653589793");
+    exact(L"10^500/(3*10^499)*3",L"10");
+    expect(palette::calculate(L"9007199254740993+1/3-9007199254740993").value==1.0/3,"recurring fraction survives cancellation");
     exact(L"1e-400",L"."+std::wstring(399,L'0')+L"1");
     const auto huge=palette::calculate(L"1000!");
     expect(palette::calculate(huge.text+L"+1").text==huge.text.substr(0,huge.text.size()-1)+L"1","large result pastes back");

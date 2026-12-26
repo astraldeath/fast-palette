@@ -71,21 +71,26 @@ QString normalize_number_input(const QString& input,const QLocale& locale){
     static const QRegularExpression token("[0-9]+(?:[.,\\x{00a0}\\x{202f} ][0-9]+)*(?:[eE][+-]?[0-9]+)?");
     const QLocale english(QLocale::English,QLocale::UnitedStates);
     // A compact call can have grouping on either side of its argument comma.
-    static const QRegularExpression functions(R"(\b(round|min|max|mod)\s*\(\s*[+-]?\s*$)",QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression functions(R"(\b(round|min|max|mod)\s*\(([^();]*)$)",QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression spacedSeparator(R"(,\s+)");
     QString output;qsizetype position=0;auto matches=token.globalMatch(normalized);
     while(matches.hasNext()){
         const auto match=matches.next();auto number=match.captured();
         if(locale.groupSeparator()=="," && number.contains(',') &&
            QStringView(normalized).mid(match.capturedEnd()).trimmed().startsWith(')')){
             const auto call=functions.match(normalized.left(match.capturedStart()));
-            if(call.hasMatch()){
+            if(call.hasMatch() && !call.captured(2).contains(spacedSeparator)){
                 bool grouped=false;
                 locale.toDouble(number,&grouped);
                 // Keep round(1,000) as one argument. For min/max/mod a
                 // separator is required, including cases such as max(10,100).
                 const auto name=call.captured(1).toLower();
                 if(!grouped || name!="round"){
-                    const bool list=grouped && (name=="min" || name=="max") && number.count(',')>1;
+                    // In compact variadic calls, three values such as 1,200,3
+                    // are separate arguments. Preserve grouped pairs written
+                    // as 1,000,2,000 and explicit semicolon-separated inputs.
+                    const bool list=(name=="min" || name=="max") &&
+                        ((number.count(',')==2 && !number.contains('.')) || grouped || call.captured(2).contains(','));
                     for(auto comma=number.lastIndexOf(',');!list && comma>0;comma=number.lastIndexOf(',',comma-1)){
                         auto left=number.left(comma),right=number.mid(comma+1);
                         bool valid_left=false,valid_right=false;
@@ -121,6 +126,30 @@ QString normalize_number_input(const QString& input,const QLocale& locale){
     return output+normalized.mid(position);
 }
 QString plain_number_result(const QString& result){return map_numbers(result,[](const QString& number){return number;});}
+
+QString scientific_preview(const QString& result,const QLocale& locale){
+    // Read digits directly. The full value may exceed the range of a double.
+    const auto plain=plain_number_result(result);
+    auto digits=plain.section(' ',0,0);
+    if(digits.contains(':'))return {};
+    const bool negative=digits.startsWith('-');
+    if(negative)digits.remove(0,1);
+    auto point=digits.indexOf('.');
+    if(point<0)point=digits.size();
+    digits.remove('.');
+    const auto first=digits.indexOf(QRegularExpression("[1-9]"));
+    if(first<0)return {};
+    const auto exponent=point-first-1;
+    if(exponent<24 && exponent>-10)return {};
+    auto sig=digits.mid(first);
+    while(sig.endsWith('0'))sig.chop(1);
+    const bool shortened=sig.size()>9;
+    sig.truncate(9);
+    if(sig.size()>1)sig.insert(1,'.');
+    if(negative)sig.prepend('-');
+    return (shortened ? QStringLiteral("≈ ") : QString{})+localize(sig,locale)
+        +(exponent>=0 ? "e+" : "e")+QString::number(exponent)+plain.mid(plain.section(' ',0,0).size());
+}
 QString copy_number_result(const QString& result,const QLocale& locale){
     return map_numbers(result,[&](QString number){return number.replace(".",locale.decimalPoint());});
 }

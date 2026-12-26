@@ -57,6 +57,16 @@ int main(int argc,char** argv) {
         check(results->item(0)->data(Qt::UserRole).toString()==expected,qPrintable(query));
     };
     check_result("15% of 80","12");
+    check_result("unix -1ms to unix","-1");
+    check_result("1969-12-31T23:59:58.999Z to unix","-2");
+    check_result("3661 seconds to hms","01:01:01");
+    check_result("01:30:45",palette::localized_number_result("5445 s"));
+    check_result("1½ decades 1 ns to ns",palette::localized_number_result("473354280000000001 ns"));
+    check_result("log10(10^500)","500");
+    check_result("10^500+7",palette::localized_number_result("1"+QString(499,'0')+"7"));
+    auto* bigRow=results->itemWidget(results->item(0));
+    check(bigRow->findChild<QLabel*>("resultTitle")->text().endsWith("7"),"last digit stays visible");
+    check(bigRow->findChild<QLabel*>("resultDetail")->text().contains("e+500"),"scientific magnitude visible");
     check_result("2^128",palette::localized_number_result("340282366920938463463374607431768211456"));
     check_result("1 decade 1 ns to ns",palette::localized_number_result("315569520000000001 ns"));
     check_result("1 year to days",palette::localized_number_result("365.2425 d"));
@@ -127,7 +137,7 @@ int main(int argc,char** argv) {
           "calculator has a labeled Copy button");
     check(window.childAt(copy->mapTo(&window,copy->rect().center()))==copy,"Copy receives mouse clicks");
     auto* result_title=results->itemWidget(results->item(0))->findChild<QLabel*>("resultTitle");
-    check(result_title && result_title->text().endsWith(QChar(0x2026)) &&
+    check(result_title && result_title->text().contains(QChar(0x2026)) &&
           result_title->fontMetrics().horizontalAdvance(result_title->text())<=result_title->width() &&
           results->item(0)->data(Qt::UserRole).toString().size()>300,"long result fits beside Copy and retains full value");
     QTest::keyClick(input,Qt::Key_Tab);

@@ -272,8 +272,12 @@ void PaletteWindow::update_results(bool preserve) {
     const auto hits=search(candidates,route.text,7);
     if(timestamp.status!=CalcStatus::none)rows_.push_back({timestamp.text.toStdWString(),timestamp.detail.toStdWString(),{},timestamp.status==CalcStatus::value,L"timestamp",timestamp.text.toStdWString()});
     else if(calc.status==CalcStatus::value){
-        const auto detail=money && currency_ ? currency_->detail().toStdWString() :
+        auto detail=money && currency_ ? currency_->detail().toStdWString() :
             calc.detail.empty() ? L"Enter to copy" : calc.detail;
+        if(!money && calc.text.size()>10){
+            const auto compact=scientific_preview(qs(calc.text));
+            if(!compact.isEmpty())detail=compact.toStdWString()+L" · "+detail;
+        }
         rows_.push_back({localized_number_result(qs(calc.text)).toStdWString(),detail,{},true,
                          L"calculation",copy_number_result(qs(calc.text)).toStdWString()});
     }else if(calc.status==CalcStatus::error && hits.empty()){
@@ -357,7 +361,7 @@ void PaletteWindow::update_results(bool preserve) {
             }
         }
         QFont font=title->font();font.setPixelSize(row.copy?21:15);title->setFont(font);
-        title->setText(title->fontMetrics().elidedText(qs(row.title),Qt::ElideRight,text_width));
+        title->setText(title->fontMetrics().elidedText(qs(row.title),row.copy ? Qt::ElideMiddle : Qt::ElideRight,text_width));
         detail->setVisible(!row.detail.empty() && row.detail!=L"Application" && row.detail!=L"Enter to copy");
         detail->setText(detail->fontMetrics().elidedText(qs(row.detail),Qt::ElideMiddle,text_width));
         if(row.identity==old)selected=static_cast<int>(i);

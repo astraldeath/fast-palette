@@ -1,5 +1,4 @@
 #include "conversions.hpp"
-#include "decimal.hpp"
 #include "exact_decimal.hpp"
 #include "fractions.hpp"
 #include <algorithm>
@@ -88,7 +87,9 @@ const std::vector<Unit>& units() {
         add(L"c|celsius|°c|deg c", L"C", Dimension::temperature, 1, 273.15);
         add(L"f|fahrenheit|°f|deg f", L"F", Dimension::temperature, 5.0 / 9, 255.37222222222222);
         add(L"k|kelvin", L"K", Dimension::temperature, 1);
+        add(L"as|asec|attosecond|attoseconds", L"as", Dimension::time, 1e-18);
         add(L"fs|fsec|femtosecond|femtoseconds", L"fs", Dimension::time, 1e-15);
+        add(L"hms|hh:mm:ss|hours minutes seconds", L"hms", Dimension::time, 1);
         add(L"ps|psec|psecs|picosecond|picoseconds", L"ps", Dimension::time, 1e-12);
         add(L"ns|nsec|nsecs|nanosecond|nanoseconds|nanos", L"ns", Dimension::time, 1e-9);
         add(L"us|µs|μs|usec|usecs|µsec|μsec|microsec|microsecs|microsecond|microseconds|micros", L"µs", Dimension::time, 1e-6);
@@ -102,6 +103,8 @@ const std::vector<Unit>& units() {
         add(L"mo|mos|mth|mths|month|months", L"mo", Dimension::time, month_seconds);
         add(L"qtr|qtrs|quarter|quarters", L"qtr", Dimension::time, year_seconds/4);
         add(L"y|yr|yrs|year|years", L"yr", Dimension::time, year_seconds);
+        add(L"common year|common years|365-day year|365-day years|365 day year|365 day years|non-leap year|non-leap years", L"common years", Dimension::time, 365*86400.);
+        add(L"leap year|leap years|366-day year|366-day years|366 day year|366 day years", L"leap years", Dimension::time, 366*86400.);
         add(L"decade|decades", L"decades", Dimension::time, year_seconds*10);
         add(L"century|centuries", L"centuries", Dimension::time, year_seconds*100);
         add(L"millennium|millennia|millenniums", L"millennia", Dimension::time, year_seconds*1000);
@@ -188,13 +191,8 @@ bool consume_unit(std::wstring_view& s, Unit& unit) {
     s = trim(s.substr(best));
     return true;
 }
-std::wstring format(double n, bool preserve_precision=false) {
+std::wstring format(double n) {
     if (n == 0) n = 0; // Suppress negative zero without discarding tiny conversions.
-    if(preserve_precision){
-        char buffer[64];
-        const auto result=std::to_chars(buffer,buffer+sizeof(buffer),n);
-        if(result.ec==std::errc{})return std::wstring(buffer,result.ptr);
-    }
     std::wostringstream stream;
     stream.imbue(std::locale::classic());
     if(std::abs(n)>=0x1p53)stream<<std::setprecision(17);
@@ -224,6 +222,75 @@ bool amount(std::wstring_view& s,double& value){
     return true;
 }
 
+// The amount parser has validated the token. Preserve the denominator until
+// after scaling so 1/3 minute can resolve to exactly 20 seconds.
+DecimalRatio exact_amount(std::wstring_view token){
+    const auto slash=token.find(L'/');
+    if(slash==token.npos)return {ExactDecimal::parse(token)};
+    auto left=trim(token.substr(0,slash));
+    const auto denominator=ExactDecimal::parse(trim(token.substr(slash+1)));
+    const auto space=left.find_first_of(L" \t");
+    if(space==left.npos)return {ExactDecimal::parse(left),denominator};
+    auto whole=ExactDecimal::parse(left.substr(0,space));
+    auto part=ExactDecimal::parse(trim(left.substr(space)));
+    return {whole*denominator+(left.starts_with(L'-') ? -part : part),denominator};
+}
+
+// Interpret HH:MM[:SS.fraction] as elapsed time. Hours can exceed 23.
+bool expand_clock(std::wstring& query){
+    auto token=trim(query);
+    const bool negative=token.starts_with(L'-');
+    if(negative || token.starts_with(L'+'))token.remove_prefix(1);
+    const auto colon=token.find_first_not_of(L"0123456789");
+    if(!colon || colon==token.npos || token[colon]!=L':')return true;
+    const auto hours=ExactDecimal::parse(token.substr(0,colon));
+    token.remove_prefix(colon+1);
+    auto field=[&](int& value){
+        if(token.size()<2 || token[0]<L'0' || token[0]>L'5' || token[1]<L'0' || token[1]>L'9')return false;
+        value=(token[0]-L'0')*10+token[1]-L'0';
+        token.remove_prefix(2);
+        return true;
+    };
+    int minutes=0,seconds=0;
+    if(!field(minutes))return false;
+    std::wstring fraction;
+    if(token.starts_with(L':')){
+        token.remove_prefix(1);
+        if(!field(seconds))return false;
+        if(token.starts_with(L'.')){
+            const auto end=token.find_first_not_of(L"0123456789",1);
+            fraction=token.substr(0,end);
+            if(fraction.size()==1)return false;
+            token.remove_prefix(fraction.size());
+        }
+    }
+    if(!token.empty() && token.find_first_of(L" \t=→-")!=0)return false;
+    auto total=hours*ExactDecimal::from_double(3600)+ExactDecimal::from_double(minutes*60+seconds);
+    query=(negative ? L"-" : L"")+total.text()+fraction+L" s"+(token.empty()?L" to s":std::wstring(token));
+    return true;
+}
+
+std::wstring clock_text(ExactDecimal seconds){
+    const bool negative=seconds.negative();
+    if(negative)seconds=-seconds;
+    const auto hour=ExactDecimal::from_double(3600), minute=ExactDecimal::from_double(60);
+    const auto remainder=*seconds.divide(hour,true);
+    const auto tail=*remainder.divide(minute,true);
+    const auto hours=*(seconds+(-remainder)).divide(hour);
+    const auto minutes=*(remainder+(-tail)).divide(minute);
+    auto padded=[](const ExactDecimal& n){
+        auto s=n.text();
+        if(s.size()==1 || s[1]==L'.')s.insert(0,1,L'0');
+        return s;
+    };
+    return (negative?L"-":L"")+padded(hours)+L":"+padded(minutes)+L":"+padded(tail);
+}
+
+bool calendar_average(const Unit& unit){
+    return unit.dimension==Dimension::time && unit.scale>=month_seconds &&
+           unit.label!=L"common years" && unit.label!=L"leap years";
+}
+
 std::wstring default_unit(const Unit& source,double input){
     const auto& label=source.label;
     switch(source.dimension){
@@ -239,7 +306,7 @@ std::wstring default_unit(const Unit& source,double input){
         return label==L"kg" ? L"lb" : L"kg";
     case Dimension::temperature:return label==L"C"?L"F":L"C";
     case Dimension::time:
-        if(source.scale>year_seconds)return L"yr";
+        if(source.scale>=10*year_seconds)return L"yr";
         if(source.scale>=month_seconds)return L"d";
         return label==L"s"?L"min":L"s";
     case Dimension::storage:
@@ -275,7 +342,12 @@ CalcResult convert_units(std::wstring_view query) try {
         if(c==L'−')c=L'-';
         if(c==L'⁄')c=L'/';
     }
+    if(!expand_clock(normalized))return {CalcStatus::error,0,L"Invalid duration",L"Try 01:30:45 with minutes and seconds below 60"};
     auto remaining = trim(normalized);
+    if(remaining.starts_with(L"365-day ") || remaining.starts_with(L"366-day ")){
+        normalized=L"1 "+std::wstring(remaining);
+        remaining=trim(normalized);
+    }
     const auto initial=remaining;
     double input = 1;
     const bool explicit_amount=amount(remaining,input);
@@ -283,6 +355,7 @@ CalcResult convert_units(std::wstring_view query) try {
     Unit source, target;
     if (!consume_unit(remaining, source)) return {};
     if(!explicit_amount && remaining.empty())return {};
+    if(source.label==L"hms")return {CalcStatus::incomplete,0,L"Enter a duration",L"Try 01:30:45 to seconds"};
     if (source.mixed) return fail(CalcStatus::error, L"Use feet and inches, for example 5 ft 11 in");
     const bool scalable=source.dimension==Dimension::time || source.dimension==Dimension::storage || source.dimension==Dimension::rate;
     if (std::isnan(input) || (!std::isfinite(input) && (!scalable || input_token.find(L'/')!=input_token.npos)))
@@ -290,8 +363,8 @@ CalcResult convert_units(std::wstring_view query) try {
     if(source.dimension==Dimension::temperature && input*source.scale+source.offset < -1e-12)
         return fail(CalcStatus::error,L"Temperature is below absolute zero");
     double extra=0;
-    ExactDecimal exact_extra;
-    bool exact_input=input_token.find(L'/')==input_token.npos;
+    DecimalRatio exact_extra;
+    bool uses_average=calendar_average(source);
     double previous=source.scale;
     while(explicit_amount && !remaining.empty() && (remaining.front()==L'.' || (remaining.front()>=L'0' && remaining.front()<=L'9'))){
         double part=0;
@@ -311,9 +384,10 @@ CalcResult convert_units(std::wstring_view query) try {
         if(next.dimension!=source.dimension || next.scale>=previous || next.mixed ||
            source.dimension==Dimension::temperature)return fail(CalcStatus::error,L"Use smaller units of the same kind");
         extra+=part*next.scale;
-        exact_input=exact_input && part_token.find(L'/')==part_token.npos;
-        if(exact_input && (source.dimension==Dimension::time || source.dimension==Dimension::storage || source.dimension==Dimension::rate))
-            exact_extra=exact_extra+ExactDecimal::parse(part_token)*ExactDecimal::from_double(next.scale);
+        if(source.dimension==Dimension::time || source.dimension==Dimension::storage || source.dimension==Dimension::rate){
+            exact_extra=exact_extra+exact_amount(part_token).scaled(ExactDecimal::from_double(next.scale));
+            uses_average=uses_average || calendar_average(next);
+        }
         previous=next.scale;
     }
     if (remaining.empty()) {
@@ -356,31 +430,33 @@ CalcResult convert_units(std::wstring_view query) try {
     const bool storage=source.dimension==Dimension::storage || source.dimension==Dimension::rate;
     const bool duration=source.dimension==Dimension::time;
     std::wstring detail;
-    if(duration && (source.scale>=month_seconds || target.scale>=month_seconds))
+    if(uses_average || calendar_average(target))
         detail=L"Gregorian average · 365.2425 days per year";
-    if(exact_input && (storage || duration)){
-        const auto amount_value=explicit_amount ? ExactDecimal::parse(input_token) : ExactDecimal::one();
-        const auto total=amount_value*ExactDecimal::from_double(source.scale)
+    if(storage || duration){
+        const auto amount_value=explicit_amount ? exact_amount(input_token) : DecimalRatio{ExactDecimal::one()};
+        const auto total=amount_value.scaled(ExactDecimal::from_double(source.scale))
             + (std::signbit(input) ? -exact_extra : exact_extra);
         bool approximate=false;
-        const bool large=std::abs(input*(source.scale/target.scale))>=0x1p53;
-        if(auto converted=total.divide(ExactDecimal::from_double(target.scale),false,large ? &approximate : nullptr)){
-            if(approximate){
-                if(!detail.empty())detail+=L" · ";
-                detail+=L"Approximate result";
-            }
-            auto label=target.label;
-            const auto text=converted->text();
-            if(text==L"1" || text==L"-1"){
-                if(label==L"centuries")label=L"century";
-                else if(label==L"millennia")label=L"millennium";
-                else if(label==L"decades" || label==L"fortnights")label.pop_back();
-            }
-            return {CalcStatus::value,converted->approximate(),text+L" "+label,detail};
+        const auto divisor=total.denominator*ExactDecimal::from_double(target.scale);
+        const auto converted=total.numerator.divide(divisor,false,&approximate);
+        if(!converted)return fail(CalcStatus::error,L"Invalid number");
+        if(approximate){
+            if(!detail.empty())detail+=L" · ";
+            detail+=L"Approximate result";
         }
+        if(target.label==L"hms")
+            return {CalcStatus::value,converted->approximate(),clock_text(*converted),detail};
+        auto label=target.label;
+        const auto text=converted->text();
+        if(text==L"1" || text==L"-1"){
+            if(label==L"centuries")label=L"century";
+            else if(label==L"millennia")label=L"millennium";
+            else if(label==L"decades" || label==L"fortnights" || label.ends_with(L" years"))label.pop_back();
+        }
+        return {CalcStatus::value,converted->approximate(),text+L" "+label,detail};
     }
     const double ratio=source.scale/target.scale;
-    double result=(storage ? decimal_product(input,ratio) : input*ratio)+std::copysign(extra/target.scale,input);
+    double result=input*ratio+std::copysign(extra/target.scale,input);
     if(source.dimension==Dimension::temperature && source.label!=target.label){
         result=(input*source.scale+source.offset-target.offset)/target.scale;
         if(std::abs(result)<1e-12)result=0;
@@ -403,7 +479,7 @@ CalcResult convert_units(std::wstring_view query) try {
         if(!detail.empty())detail+=L" · ";
         detail+=L"Using "+source.label;
     }
-    return {CalcStatus::value, result, format(result,storage) + L" " + target.label,detail};
+    return {CalcStatus::value, result, format(result) + L" " + target.label,detail};
 } catch(const std::length_error&){
     return fail(CalcStatus::error,L"Conversion exceeds the 4,096-digit limit");
 }

@@ -11,6 +11,8 @@ int main(){int failed=0;const auto check=[&](bool ok,const char* name){if(!ok){+
     check(localized_number_result("-1.25e-6",de)=="-0,00000125","small negative exponent");
     check(plain_number_result("1e6")=="1000000","copy expands without grouping");
     check(plain_number_result(".25")=="0.25","plain decimal has leading zero");
+    check(scientific_preview("1"+QString(500,'0'),en)=="1e+500","very large preview");
+    check(scientific_preview("-."+QString(199,'0')+"125 s",de)=="-1,25e-200 s","tiny localized preview");
     check(copy_number_result(".125",de)=="0,125","copy uses local decimal punctuation without grouping");
     const auto big=QString::fromStdWString(calculate(L"1000!").text);
     for(const auto& locale:{en,de,fr,hi}){
@@ -29,10 +31,14 @@ int main(){int failed=0;const auto check=[&](bool ok,const char* name){if(!ok){+
     check(normalize_number_input("round(1,000,2)",en)=="round(1000,2)","compact grouped integer");
     check(normalize_number_input("round(-1,234.555,2)",en)=="round(-1234.555,2)","negative grouped rounding");
     check(normalize_number_input("min(1,000,2,000)",en)=="min(1000,2000)","two grouped arguments");
+    check(normalize_number_input("min(1,000, 2,000)",en)=="min(1000, 2000)","explicitly spaced groups");
+    check(normalize_number_input("max(1,234.56,1000)",en)=="max(1234.56,1000)","grouped decimal first argument");
     check(normalize_number_input("max(100,200)",en)=="max(100,200)","three digit argument");
     check(normalize_number_input("min(100,200,300)",en)=="min(100,200,300)","three digit list");
     check(normalize_number_input("mod(-1,000,300)",en)=="mod(-1000,300)","signed grouped modulo");
     check(normalize_number_input("min(3,2,1)",en)=="min(3,2,1)","multiple arguments");
+    for(const QString q:{"max(1,200,3)","min(2+3,100)","mod(10^500+7,100)","max(1,2,300)","min(2,300,4)"})
+        check(normalize_number_input(q,en)==q,"argument commas retained in expressions");
     check(localized_number_result("2000 MB",de)=="2.000 MB","conversion units retained");
     check(localized_number_result("5 ft 10.87 in",de)=="5 ft 10,87 in","mixed measurement values formatted independently");
     check(plain_number_result("5e-324")=="0."+QString(323,'0')+"5","smallest subnormal expands exactly");

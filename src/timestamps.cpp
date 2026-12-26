@@ -3,6 +3,15 @@
 #include <QRegularExpression>
 #include <QTimeZone>
 namespace palette {
+namespace {
+TimestampResult unix_result(qint64 millis, bool output_ms){
+    // Unix seconds identify the start of the containing second. C++ integer
+    // division truncates toward zero, so adjust negative partial seconds.
+    const auto seconds=millis/1000-(millis%1000<0 ? 1 : 0);
+    return {CalcStatus::value,QString::number(output_ms?millis:seconds),
+            output_ms?"Unix milliseconds":"Unix seconds"};
+}
+}
 TimestampResult convert_timestamp(QString query,QDateTime now){
     if(query.size()>512)return {};
     query=query.trimmed();
@@ -20,7 +29,7 @@ TimestampResult convert_timestamp(QString query,QDateTime now){
     auto invalid=[](){return TimestampResult{CalcStatus::error,"Invalid timestamp or ISO date",{}};};
     if(query.compare("now",Qt::CaseInsensitive)==0){
         if(!now.isValid())return invalid();
-        if(target.isEmpty() || output_unix){const bool ms=target=="unix ms";return {CalcStatus::value,QString::number(ms?now.toMSecsSinceEpoch():now.toSecsSinceEpoch()),ms?"Unix milliseconds":"Unix seconds"};}
+        if(target.isEmpty() || output_unix)return unix_result(now.toMSecsSinceEpoch(),target=="unix ms");
         auto date=local?now.toLocalTime():now.toUTC();
         return {CalcStatus::value,date.toString(Qt::ISODate),local?"Local time":"UTC"};
     }
@@ -33,7 +42,7 @@ TimestampResult convert_timestamp(QString query,QDateTime now){
         constexpr qint64 min_ms=-62135596800000LL,max_ms=253402300799999LL;
         if(ms?(number<min_ms || number>max_ms):(number<min_ms/1000 || number>max_ms/1000))return {CalcStatus::error,"Timestamp is outside years 1-9999",{}};
         const qint64 millis=ms?number:number*1000;
-        if(output_unix){const bool out_ms=target=="unix ms";return {CalcStatus::value,QString::number(out_ms?millis:QDateTime::fromMSecsSinceEpoch(millis,QTimeZone::UTC).toSecsSinceEpoch()),out_ms?"Unix milliseconds":"Unix seconds"};}
+        if(output_unix)return unix_result(millis,target=="unix ms");
         auto date=QDateTime::fromMSecsSinceEpoch(millis,QTimeZone::UTC);if(local)date=date.toLocalTime();
         if(date.date().year()<1 || date.date().year()>9999)return invalid();
         return {CalcStatus::value,date.toString(millis%1000?Qt::ISODateWithMs:Qt::ISODate),local?"Local time":"UTC"};
@@ -52,7 +61,6 @@ TimestampResult convert_timestamp(QString query,QDateTime now){
     if(!date.isValid() || date.date().year()<1 || date.date().year()>9999)return invalid();
     if(local){date=date.toLocalTime();return {CalcStatus::value,date.toString(Qt::ISODateWithMs),"Local time"};}
     if(target=="date" || target=="utc")return {CalcStatus::value,date.toUTC().toString(Qt::ISODateWithMs),"UTC"};
-    const bool ms=target=="unix ms";
-    return {CalcStatus::value,QString::number(ms?date.toMSecsSinceEpoch():date.toSecsSinceEpoch()),ms?"Unix milliseconds":"Unix seconds"};
+    return unix_result(date.toMSecsSinceEpoch(),target=="unix ms");
 }
 }

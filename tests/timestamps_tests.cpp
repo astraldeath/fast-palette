@@ -12,6 +12,16 @@ int main(int argc,char** argv){QCoreApplication application(argc,argv);int faile
     value("unix 1000ms","1970-01-01T00:00:01Z");
     value("unix -1","1969-12-31T23:59:59Z");
     value("unix -1ms","1969-12-31T23:59:59.999Z");
+    value("unix -1ms to unix","-1");
+    value("unix -999ms to epoch","-1");
+    value("unix -1000ms to timestamp","-1");
+    value("unix -1001ms to unix","-2");
+    value("unix -1001ms to unix ms","-1001");
+    value("unix 999ms to unix","0");
+    value("1969-12-31T23:59:59.999Z to unix","-1");
+    value("1969-12-31T23:59:59.999Z to unix ms","-1");
+    value("1970-01-01T00:59:58.999+01:00 to unix","-2");
+    check(convert_timestamp("now to unix",QDateTime::fromMSecsSinceEpoch(-1,QTimeZone::UTC)).text=="-1","negative now floors to seconds");
     value("1970-01-01 to unix","0");
     value("2026-10-06 to local",QDateTime(QDate(2026,10,6),QTime(0,0),QTimeZone::UTC).toLocalTime().toString(Qt::ISODateWithMs));
     value("1970-01-01T01:00:00+01:00 to utc","1970-01-01T00:00:00.000Z");

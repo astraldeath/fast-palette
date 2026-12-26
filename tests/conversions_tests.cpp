@@ -13,6 +13,25 @@ int main() {
         check(result.status == palette::CalcStatus::value && std::abs(result.value - expected) < 1e-7 && result.text == text, query);
     };
     value(L"1 year to days",365.2425,L"365.2425 d");
+    for(auto q:{L"1½ decades 1 ns to ns",L"1 1/2 decades 1 ns to ns",L"1.5 decades 1 ns to ns"})
+        value(q,473354280000000001.,L"473354280000000001 ns");
+    value(L"1/3 min 1 fs to fs",20000000000000001.,L"20000000000000001 fs");
+    value(L"1 year 1/2 ns to ns",31556952000000000.,L"31556952000000000.5 ns");
+    const auto week=palette::convert_units(L"1 week 1 ns to days");
+    check(week.text.starts_with(L"7.00000000000001157") && week.detail.find(L"Approximate")!=week.detail.npos,L"recurring result keeps nanosecond");
+    value(L"1 second to attoseconds",1e18,L"1000000000000000000 as");
+    value(L"1 as to fs",.001,L"0.001 fs");
+    value(L"1 leap year to hours",8784,L"8784 h");
+    value(L"1 common year to days",365,L"365 d");
+    value(L"1 365-day year to hours",8760,L"8760 h");
+    value(L"3661 seconds to hms",3661,L"01:01:01");
+    value(L"01:30:45",5445,L"5445 s");
+    value(L"01:30 to min",90,L"90 min");
+    value(L"-01:30:45.125 to ms",-5445125,L"-5445125 ms");
+    value(L"90061.125s to hh:mm:ss",90061.125,L"25:01:01.125");
+    value(L"1 ns to hms",1e-9,L"00:00:00.000000001");
+    for(auto q:{L"01:60:00",L"1:00:60 to s",L"2 kg to hms"})
+        check(palette::convert_units(q).status==palette::CalcStatus::error,q);
     value(L"1 decade to months",120,L"120 mo");
     value(L"1 millennium to centuries",10,L"10 centuries");
     value(L"2 quarters to months",6,L"6 mo");

@@ -55,7 +55,8 @@ Type directly or use a prefix to search one module. In **Settings → Search**, 
 | `sin(30°)` or `sin(pi/6)` | 0.5 in the default radians mode |
 
 - **Separators** — Use `round(12,345; 2)` with decimal commas or `min(1,000; 2,000)` with US grouping. Copy preserves the local decimal separator and omits grouping.
-- **Precision** — Integer arithmetic supports up to 4,096 digits and factorials through `1000!`. Try `10^500+7` to see the digit count. Scientific functions and some divisions use floating point.
+- **Precision** — Integer arithmetic supports up to 4,096 digits and factorials through `1000!`. Fractions stay intact during arithmetic. Try `sqrt(10^400)` or `log10(10^500)`. Most other scientific functions use floating point.
+- **Long results** — Try `10^500+7`. The preview shows both ends of the number and a compact scientific notation summary. Copy keeps the full result. Recurring decimals such as `1/3` are marked approximate.
 - **Angles** — Switch to degrees in **Settings → Search** or add `°` to an angle. Results show the modes used.
 
 <details>
@@ -77,14 +78,17 @@ Omit the amount for one unit, as in `kg to lbs`. Combine measurements from large
 | Length and height | `180cm to ftin`, `5′11½″ to cm`, `1/2 in to mm` |
 | Weight and temperature | `100 mg to g`, `1 kg 500 g to lb`, `72f to c` |
 | Duration and speed | `1h30m to min`, `1m30s to s`, `60 mph to km/h` |
-| Calendar units | `1 yr 6 mo to days`, `1 decade to months`, `2 centuries to years` |
-| Subseconds | `1s 2ms 3µs 4ns to ns`, `1 ps to fs` |
+| Calendar units | `1 yr 6 mo to days`, `1½ decades 1 ns to ns`, `1 leap year to hours` |
+| Subseconds | `1s 2ms 3µs 4ns to ns`, `1 ps to fs`, `1 fs to attoseconds` |
+| Elapsed time | `3661 seconds to hms` gives `01:01:01`. `01:30:45` gives 5,445 seconds. |
 | Area and volume | `100 sqft to m²`, `1 m^3 to ft^3`, `1 imperial gallon to liters`, `1 metric cup to ml` |
 | Storage and rates | `2gb to mb`, `1 GiB to MiB`, `1 MiB/s to MB/s` |
 
 **Units in context.** `m` means minutes in `1m30s` and meters in `1m30cm`. Use `6ft2 to cm` for height or `6ft2 to m^2` for area. Gallons and cups default to US customary units.
 
-**Time.** Durations range from femtoseconds to millennia. Microseconds accept `us`, `µs`, and `μs`. A fortnight is 14 days. Calendar conversions use the Gregorian average of 365.2425 days per year, 12 months per year, and three months per quarter.
+**Time.** Durations range from attoseconds (`as`) to millennia. Microseconds accept `us`, `µs`, and `μs`. Clock input uses `HH:MM` or `HH:MM:SS`. Hours can exceed 23, and seconds can include a fraction, as in `25:00:00.125 to ms`.
+
+**Calendar units.** A fortnight is 14 days. A year averages 365.2425 days, with 12 months per year and three months per quarter. For fixed durations, use `common year` or `365-day year` for 365 days and `leap year` for 366 days.
 
 **Data.** `gb` and `mb` use decimal bytes. Case matters. `1 GiB` is 1,024 MiB and `1 Gib` is 128 MiB. `2 MB/s` gives 16 Mbps and `2 mbps` gives 0.25 MB/s.
 

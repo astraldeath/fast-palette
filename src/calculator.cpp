@@ -18,17 +18,21 @@ constexpr unsigned kMaximumNesting = 64;
 
 enum class ParseIssue { none, incomplete, invalid, mathematical, range, precision, tangent, places };
 
-// Preserve the decimal token for arithmetic and full-precision copying.
-// Scientific functions and recurring divisions can still use a double.
+// Keep a recurring quotient as a ratio until the last arithmetic operation.
 struct Number {
     double value;
     std::optional<ExactDecimal> exact;
+    std::optional<DecimalRatio> ratio;
     Number(double n):value(n) {
         if(std::isfinite(n) && std::abs(n)<=0x1p53 && std::trunc(n)==n)
             exact=ExactDecimal::from_double(n);
     }
     Number(ExactDecimal n):value(n.approximate()),exact(std::move(n)) {}
-    bool integer() const {return exact && exact->integer();}
+    bool integer() const {return !ratio && exact && exact->integer();}
+    DecimalRatio fraction() const {
+        if(ratio)return *ratio;
+        return {*exact};
+    }
     operator double() const {return value;}
 };
 
@@ -82,6 +86,14 @@ private:
             issue_ = ParseIssue::mathematical;
     }
 
+    Number quotient(const DecimalRatio& fraction) {
+        if(fraction.denominator.zero()){issue_=ParseIssue::mathematical;return 0.0;}
+        bool recurring=false;
+        Number result(*fraction.numerator.divide(fraction.denominator,false,&recurring));
+        if(recurring)result.ratio=fraction;
+        return result;
+    }
+
     Number combine(const Number& a, const Number& b, wchar_t op) {
         if(issue_!=ParseIssue::none)return 0.0;
         if((op==L'/' || op==L'%') && (b.exact ? b.exact->zero() : b.value==0)){
@@ -89,20 +101,33 @@ private:
             return 0.0;
         }
         if(a.exact && b.exact){
+            if(a.ratio || b.ratio){
+                const auto x=a.fraction(), y=b.fraction();
+                if(op==L'+')return quotient(x+y);
+                if(op==L'-')return quotient(x+(-y));
+                if(op==L'*')return quotient({x.numerator*y.numerator,x.denominator*y.denominator});
+                if(op==L'/')return quotient({x.numerator*y.denominator,x.denominator*y.numerator});
+                const auto left=x.numerator*y.denominator, right=y.numerator*x.denominator;
+                return quotient({*left.divide(right,true),x.denominator*y.denominator});
+            }
             const auto& x=*a.exact;
             const auto& y=*b.exact;
             if(op==L'+')return x+y;
             if(op==L'-')return x+(-y);
             if(op==L'*')return x*y;
-            const bool large=std::abs(a.value/b.value)>=0x1p53;
-            if(auto result=x.divide(y,op==L'%',large ? &approximate_ : nullptr))
-                return *result;
+            if(op==L'%')return *x.divide(y,true);
+            return quotient({x,y});
         }
-        if(!std::isfinite(a.value) || !std::isfinite(b.value) ||
-           (a.exact && !a.exact->zero() && a.value==0) ||
-           (b.exact && !b.exact->zero() && b.value==0)){
-            issue_=ParseIssue::precision;
-            return 0.0;
+        // Never narrow a long decimal to the precision of a scientific function.
+        if((a.exact || b.exact) && (std::abs(a.value)>=0x1p53 || std::abs(b.value)>=0x1p53 ||
+            (a.exact && a.value==0 && !a.exact->zero()) || (b.exact && b.value==0 && !b.exact->zero()))){
+            if((!a.exact && !std::isfinite(a.value)) || (!b.exact && !std::isfinite(b.value))){
+                issue_=ParseIssue::precision;
+                return 0.0;
+            }
+            approximate_=true;
+            return combine(a.exact ? a : Number(ExactDecimal::from_double(a.value)),
+                           b.exact ? b : Number(ExactDecimal::from_double(b.value)),op);
         }
         if(op==L'+')return a.value+b.value;
         if(op==L'-')return a.value-b.value;
@@ -166,17 +191,20 @@ private:
         return left;
     }
 
-    Number unary() {
-        if(consume(L'√')){
-            const auto operand=unary();
-            if(operand.exact && operand.value==0 && !operand.exact->zero()){
-                issue_=ParseIssue::precision;
-                return 0.0;
-            }
-            const double value=std::sqrt(operand.value);
-            finite_or_error(value);
-            return value;
+    Number square_root(const Number& operand) {
+        if(issue_!=ParseIssue::none)return 0.0;
+        if(operand.exact){
+            if(operand.exact->negative()){issue_=ParseIssue::mathematical;return 0.0;}
+            if(operand.ratio)approximate_=true;
+            return operand.exact->square_root(approximate_);
         }
+        const double value=std::sqrt(operand.value);
+        finite_or_error(value);
+        return value;
+    }
+
+    Number unary() {
+        if(consume(L'√'))return square_root(unary());
         if (consume(L'+')) {
             return unary();
         }
@@ -193,6 +221,17 @@ private:
             if (issue_ == ParseIssue::none) {
                 if(exponent.integer() && exponent.value==0)return 1.0;
                 if(exponent.integer() && exponent.value==1)return base;
+                if(exponent.value==0.5 && (!exponent.exact || exponent.exact->text()==L"0.5"))
+                    return square_root(base);
+                if(base.ratio && exponent.integer()){
+                    if(std::abs(exponent.value)>16384){issue_=ParseIssue::range;return 0.0;}
+                    Number result(1.0);
+                    for(auto n=static_cast<unsigned>(std::abs(exponent.value));n;n>>=1){
+                        if(n&1)result=combine(result,base,L'*');
+                        if(n>1)base=combine(base,base,L'*');
+                    }
+                    return exponent.value<0 ? combine(1.0,result,L'/') : result;
+                }
                 if(base.exact && exponent.integer()){
                     if(base.exact->zero() && exponent.value>0)return 0.0;
                     if(std::abs(base.value)==1 && base.integer())
@@ -212,6 +251,11 @@ private:
                         if(n>1)factor=factor*factor;
                     }
                     return reciprocal ? combine(1.0,product,L'/') : Number(std::move(product));
+                }
+                if((base.exact && !base.exact->zero() && (base.value==0 || !std::isfinite(base.value))) ||
+                   (exponent.exact && !exponent.exact->zero() && exponent.value==0)){
+                    issue_=ParseIssue::precision;
+                    return 0.0;
                 }
                 const auto result=std::pow(base.value,exponent.value);
                 if(result==0 && base.value!=0)issue_=ParseIssue::range;
@@ -284,7 +328,7 @@ private:
                 if(!fraction.empty()){
                     ++position_;
                     const double denominator=fraction.size()==4 ? 10 : fraction.back()-L'0';
-                    return combine(whole,(fraction.front()-L'0')/denominator,L'+');
+                    return combine(whole,combine(fraction.front()-L'0',denominator,L'/'),L'+');
                 }
             }
             return whole;
@@ -399,10 +443,20 @@ private:
         }
 
         if(aggregate || name==L"mod")return operand;
+        if(name==L"sqrt")return square_root(operand);
+        if(operand.exact && !operand.exact->negative() && !operand.exact->zero() &&
+           (name==L"log" || name==L"log10" || name==L"ln" || name==L"log2") &&
+           (std::abs(operand.exact->exponent())>=300 || !std::isfinite(argument))){
+            const auto e=operand.exact->exponent();
+            const double m=operand.exact->mantissa();
+            if(name==L"ln")return std::log(m)+e*std::log(10.0);
+            if(name==L"log2")return std::log2(m)+e*std::log2(10.0);
+            return std::log10(m)+e;
+        }
         if(operand.exact){
             if(name==L"floor" || name==L"ceil" || name==L"trunc" || name==L"round")
                 return operand.exact->rounded(places,name);
-            if(name==L"abs")return operand.exact->negative() ? -*operand.exact : *operand.exact;
+            if(name==L"abs")return operand.exact->negative() ? combine(0.0,operand,L'-') : operand;
             if(!std::isfinite(argument) || (argument==0 && !operand.exact->zero())){
                 issue_=ParseIssue::precision;
                 return 0.0;
@@ -414,8 +468,7 @@ private:
             if(degrees)used_degrees_=true;
             else used_radians_=true;
         }
-        if (name == L"sqrt") value = std::sqrt(argument);
-        else if (name == L"abs") value = std::abs(argument);
+        if (name == L"abs") value = std::abs(argument);
         else if (direct) {
             const double half=degrees ? 180.0 : std::numbers::pi;
             const double reduced=std::remainder(argument,2*half);
@@ -543,6 +596,7 @@ CalcResult calculate(std::wstring_view expression, bool degrees) {
     switch (parser.issue()) {
     case ParseIssue::none: {
         auto detail=parser.detail();
+        if(value.ratio)detail=L"Approximate result";
         if(value.exact){
             auto text=value.exact->text();
             if(text.starts_with(L"0."))text.erase(0,1);
