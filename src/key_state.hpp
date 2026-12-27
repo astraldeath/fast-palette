@@ -69,8 +69,9 @@ public:
 
         const bool left = virtual_key == VK_LWIN;
         bool& candidate = left ? left_candidate_ : right_candidate_;
+        auto& chord = left ? left_chord_ : right_chord_;
         if (down) {
-            if (down_[virtual_key]) return {};
+            if (down_[virtual_key]) return {false, chord == Chord::released, false};
             bool another_key_down = false;
             for (std::size_t key = 0; key < down_.size(); ++key) {
                 if (down_[key]) {
@@ -82,20 +83,20 @@ public:
             candidate = (left ? left_enabled_ : right_enabled_) &&
                         !another_key_down && !preexisting_chord;
             if (down_[left ? VK_RWIN : VK_LWIN]) cancel_candidates();
-            if (left_chord_ || right_chord_ || any_consumed_key()) {
+            if (left_chord_ != Chord::none || right_chord_ != Chord::none || any_consumed_key()) {
                 candidate = false;
-                (left ? left_chord_ : right_chord_) = true;
+                chord = Chord::held;
             }
             return {};
         }
 
         if (!down_[virtual_key]) return {};
         down_[virtual_key] = false;
-        bool& chord = left ? left_chord_ : right_chord_;
-        if (chord) {
-            chord = false;
+        if (chord != Chord::none) {
+            const bool needs_mask = chord == Chord::held;
+            chord = Chord::none;
             candidate = false;
-            return {false, true, true};
+            return {false, true, needs_mask};
         }
         const bool invoke = candidate;
         candidate = false;
@@ -110,17 +111,24 @@ public:
         down_.fill(false);
         consumed_.fill(false);
         cancel_candidates();
-        left_chord_ = false;
-        right_chord_ = false;
+        left_chord_ = right_chord_ = Chord::none;
     }
 
     bool needs_release_mask(DWORD virtual_key) const {
-        if (virtual_key == VK_LWIN) return left_chord_ && down_[VK_LWIN];
-        if (virtual_key == VK_RWIN) return right_chord_ && down_[VK_RWIN];
+        if (virtual_key == VK_LWIN) return left_chord_ == Chord::held;
+        if (virtual_key == VK_RWIN) return right_chord_ == Chord::held;
         return false;
     }
 
+    // Keep tracking the physical key for repeat/toggle handling, but don't
+    // release it a second time when the user finally lifts their finger.
+    void masked_release_sent(DWORD virtual_key) {
+        if (needs_release_mask(virtual_key))
+            (virtual_key == VK_LWIN ? left_chord_ : right_chord_) = Chord::released;
+    }
+
 private:
+    enum class Chord { none, held, released };
     bool any_win_down() const {
         return down_[VK_LWIN] || down_[VK_RWIN];
     }
@@ -154,8 +162,8 @@ private:
     }
 
     void mark_active_win_chord() {
-        if (down_[VK_LWIN]) left_chord_ = true;
-        if (down_[VK_RWIN]) right_chord_ = true;
+        if (down_[VK_LWIN] && left_chord_ == Chord::none) left_chord_ = Chord::held;
+        if (down_[VK_RWIN] && right_chord_ == Chord::none) right_chord_ = Chord::held;
     }
 
     void cancel_candidates() {
@@ -170,8 +178,8 @@ private:
     bool right_enabled_ = false;
     bool left_candidate_ = false;
     bool right_candidate_ = false;
-    bool left_chord_ = false;
-    bool right_chord_ = false;
+    Chord left_chord_ = Chord::none;
+    Chord right_chord_ = Chord::none;
 };
 
 } // namespace palette::detail

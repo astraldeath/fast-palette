@@ -64,6 +64,7 @@ struct KeyboardHook::Impl {
     };
 
     Impl(HWND destination, UINT notification) : target(destination), message(notification) {}
+    ~Impl() { if (focus_ready) CloseHandle(focus_ready); }
 
     static Configuration make_configuration(bool left, bool right,
                                             const std::vector<Hotkey>& bindings) {
@@ -255,6 +256,49 @@ struct KeyboardHook::Impl {
         return false;
     }
 
+    void invoke_chord() {
+        const auto foreground = GetForegroundWindow();
+        // End the Windows modifier now. Otherwise an immediate 'e' can launch
+        // Explorer even though the search box has already taken focus.
+        for (const auto win : {VK_LWIN, VK_RWIN}) {
+            if (state->needs_release_mask(win) && inject_masked_release(win))
+                state->masked_release_sent(win);
+        }
+        activation = Activation::pending;
+        if (focus_ready) ResetEvent(focus_ready);
+        first_key_until = GetTickCount64() + 100;
+        if (!PostMessageW(target, message, 0, reinterpret_cast<LPARAM>(foreground)))
+            cancel_activation();
+    }
+
+    void cancel_activation() {
+        auto pending = Activation::pending;
+        if (!activation.compare_exchange_strong(pending, Activation::cancelled)) return;
+        first_key_until = 0;
+        if (focus_ready) SetEvent(focus_ready);
+    }
+
+    void finish_activation() {
+        if (activation.exchange(Activation::idle) == Activation::pending && focus_ready)
+            SetEvent(focus_ready);
+    }
+
+    void first_key(DWORD key, UINT modifiers) {
+        if (!first_key_until) return;
+        if ((modifiers & MOD_ALT) && (key == VK_TAB || key == VK_ESCAPE)) {
+            cancel_activation();
+            return;
+        }
+        if (key == VK_LSHIFT || key == VK_RSHIFT || key == VK_LWIN || key == VK_RWIN ||
+            key == VK_LCONTROL || key == VK_RCONTROL || key == VK_LMENU || key == VK_RMENU) return;
+        // Only the first overlapping key can race the posted show request.
+        // Give the UI at most one frame. Never store, suppress or replay text.
+        const auto until = first_key_until;
+        first_key_until = 0;
+        if (activation == Activation::pending && focus_ready && GetTickCount64() < until)
+            WaitForSingleObject(focus_ready, 16);
+    }
+
     static LRESULT CALLBACK keyboard_callback(int code, WPARAM w_param, LPARAM l_param) {
         if (code == HC_ACTION && active && active->state) {
             const auto* event = reinterpret_cast<const KBDLLHOOKSTRUCT*>(l_param);
@@ -271,13 +315,14 @@ struct KeyboardHook::Impl {
                                                          preexisting_chord, live_modifiers);
                 if (decision.mask_release) {
                     if (active->inject_masked_release(event->vkCode)) {
-                        if (decision.invoke) PostMessageW(active->target, active->message, decision.mask_release ? event->vkCode : 0, 0);
+                        if (decision.invoke) PostMessageW(active->target, active->message, event->vkCode, 0);
                         return 1;
                     }
                     return CallNextHookEx(nullptr, code, w_param, l_param);
                 }
-                if (decision.invoke) PostMessageW(active->target, active->message, decision.mask_release ? event->vkCode : 0, 0);
+                if (decision.invoke) active->invoke_chord();
                 if (decision.suppress) return 1;
+                if (down && !injected) active->first_key(event->vkCode, live_modifiers);
             }
         }
         return CallNextHookEx(nullptr, code, w_param, l_param);
@@ -292,6 +337,7 @@ struct KeyboardHook::Impl {
                 const auto* event = reinterpret_cast<const MSLLHOOKSTRUCT*>(l_param);
                 const bool injected = (event->flags & LLMHF_INJECTED) != 0;
                 active->state->mouse_button(injected);
+                if (!injected) active->cancel_activation();
             }
         }
         return CallNextHookEx(nullptr, code, w_param, l_param);
@@ -299,6 +345,10 @@ struct KeyboardHook::Impl {
 
     HWND target = nullptr;
     UINT message = 0;
+    HANDLE focus_ready = CreateEventW(nullptr, TRUE, TRUE, nullptr);
+    ULONGLONG first_key_until = 0;
+    enum class Activation { idle, pending, cancelled };
+    std::atomic<Activation> activation = Activation::idle;
     std::thread worker;
     std::mutex mutex;
     std::condition_variable ready;
@@ -324,5 +374,7 @@ bool KeyboardHook::start(bool left, bool right, const std::vector<Hotkey>& bindi
 }
 bool KeyboardHook::suspend() { return impl_->suspend(); }
 void KeyboardHook::stop() { impl_->stop(); }
+void KeyboardHook::finish_activation() { impl_->finish_activation(); }
+bool KeyboardHook::activation_cancelled() const { return impl_->activation == Impl::Activation::cancelled; }
 
 } // namespace palette

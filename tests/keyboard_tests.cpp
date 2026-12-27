@@ -147,6 +147,31 @@ void configured_win_chord_toggles_on_each_new_press() {
     expect(state.key(VK_RWIN, false).mask_release, "multi-press chord still masks Win release");
 }
 
+void early_win_release_keeps_immediate_typing_balanced(DWORD win) {
+    palette::detail::KeyState state(true, true, {{MOD_WIN, 'R'}});
+    state.key(win, true);
+    expect(state.key('R', true).invoke, "Win+R starts on terminal down");
+    expect(state.needs_release_mask(win), "Win must be released before the next letter");
+    state.masked_release_sent(win);
+    expect(!state.needs_release_mask(win), "no duplicate release at teardown");
+    expect(state.key(win, true).suppress, "held Win repeat cannot restore the modifier");
+    for (const auto key : {'E', 'D', 'G', 'E'}) {
+        const auto down = state.key(key, true);
+        expect(!down.invoke && !down.suppress, "immediate search character passes once");
+        expect(!state.key(key, false).suppress, "immediate character release passes");
+    }
+    expect(state.key('R', false).suppress, "drain original R up");
+    expect(state.key('R', true).invoke, "second configured chord still toggles");
+    expect(!state.needs_release_mask(win), "second press does not release Win twice");
+    const auto up = state.key(win, false);
+    expect(up.suppress && !up.mask_release && !up.invoke, "physical release only drains");
+    expect(state.key('R', false).suppress, "R up remains balanced when Win is released first");
+    expect(!state.key('R', true).suppress, "new R types normally after release");
+    state.key('R', false);
+    expect(!state.key(win, true).suppress, "next real Win down passes");
+    expect(state.key(win, false).invoke, "next bare Win tap still invokes");
+}
+
 void consumed_terminal_stays_balanced_when_win_is_released_first() {
     palette::detail::KeyState state(false, false, {{MOD_WIN | MOD_CONTROL, 'R'}});
     state.key(VK_CONTROL, true);
@@ -323,6 +348,8 @@ int main() {
     live_physical_chord_blocks_win_down();
     configured_win_chord_invokes_once_and_is_fully_consumed();
     configured_win_chord_toggles_on_each_new_press();
+    early_win_release_keeps_immediate_typing_balanced(VK_LWIN);
+    early_win_release_keeps_immediate_typing_balanced(VK_RWIN);
     consumed_terminal_stays_balanced_when_win_is_released_first();
     configured_chords_require_exact_modifiers_and_preserve_other_shortcuts();
     configured_chords_reject_injected_input_and_handle_seeded_keys();

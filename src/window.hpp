@@ -47,6 +47,8 @@ private:
     void copy_result_path();
     void show_actions(const QPoint& point);
     void dismiss(bool restore=false);
+    void check_shortcut_focus();
+    void finish_shortcut_focus();
     void reveal_taskbar();
     void restore_taskbar();
     void request_catalog();
@@ -75,6 +77,9 @@ private:
     QTimer* refresh_timer_=nullptr;
     QTimer* source_timer_=nullptr;
     QTimer* currency_timer_=nullptr;
+    QTimer* focus_timer_=nullptr;
+    QElapsedTimer focus_age_;
+    HWND shortcut_foreground_=nullptr;
     UINT registered_invoke_=0;
     std::vector<ULONG> shell_notifications_;
     QElapsedTimer catalog_age_;

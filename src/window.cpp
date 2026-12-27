@@ -46,6 +46,23 @@ namespace {
 constexpr int hotkey_id=1000;
 constexpr int row_height=58;
 QString qs(const std::wstring& value){return QString::fromStdWString(value);}
+
+// Only for an explicit Win shortcut that left the original app in front.
+// Do not join an unresponsive, busy or unrelated foreground input queue.
+void activate_from_shortcut(HWND palette, HWND origin) {
+    if(!origin || GetForegroundWindow()!=origin)return;
+    const auto thread=GetWindowThreadProcessId(origin,nullptr);
+    const auto self=GetCurrentThreadId();
+    GUITHREADINFO info{sizeof(info)};
+    if(!thread || thread==self || !GetGUIThreadInfo(thread,&info) ||
+       (info.flags & (GUI_INMENUMODE|GUI_INMOVESIZE|GUI_POPUPMENUMODE|GUI_SYSTEMMENUMODE)) ||
+       !SendMessageTimeoutW(origin,WM_NULL,0,0,SMTO_ABORTIFHUNG|SMTO_BLOCK,8,nullptr))return;
+    if(GetForegroundWindow()!=origin || !IsWindowVisible(palette))return;
+    if(AttachThreadInput(self,thread,TRUE)){
+        if(GetForegroundWindow()==origin)SetActiveWindow(palette);
+        AttachThreadInput(self,thread,FALSE);
+    }
+}
 }
 PaletteWindow::PaletteWindow(Settings settings):QWidget(nullptr,Qt::Tool|Qt::FramelessWindowHint|Qt::WindowStaysOnTopHint),settings_(std::move(settings)) {
     aliases_=alias_entries(settings_);
@@ -79,6 +96,10 @@ PaletteWindow::PaletteWindow(Settings settings):QWidget(nullptr,Qt::Tool|Qt::Fra
     edit_->installEventFilter(this);list_->installEventFilter(this);settings_button_->installEventFilter(this);
     source_timer_=new QTimer(this);source_timer_->setSingleShot(true);source_timer_->setInterval(70);
     currency_timer_=new QTimer(this);currency_timer_->setSingleShot(true);currency_timer_->setInterval(200);
+    focus_timer_=new QTimer(this);
+    focus_timer_->setTimerType(Qt::PreciseTimer);
+    focus_timer_->setSingleShot(true);
+    connect(focus_timer_,&QTimer::timeout,this,&PaletteWindow::check_shortcut_focus);
     connect(currency_timer_,&QTimer::timeout,this,[this]{request_currency();});
     connect(source_timer_,&QTimer::timeout,this,[this]{request_sources();});
     connect(edit_,&QLineEdit::textChanged,this,[this](const QString& value){query_=value.toStdWString();set_notice({});schedule_sources();update_results();});
@@ -179,9 +200,41 @@ void PaletteWindow::show() {
     if(windowHandle())windowHandle()->setScreen(target);
     const auto work=target->availableGeometry();
     move(work.left()+std::max(0,(work.width()-width())/2),std::clamp(work.top()+work.height()/5,work.top(),std::max(work.top(),work.bottom()-height()-12)));
-    QWidget::show();raise();activateWindow();SetForegroundWindow(handle());edit_->setFocus(Qt::ShortcutFocusReason);
+    // Choose the edit before showing so the first key cannot go to a button
+    // or the list that had focus when the previous session ended.
+    edit_->setFocus(Qt::ShortcutFocusReason);
+    QWidget::show();raise();activateWindow();
+    if(GetForegroundWindow()!=handle())SetForegroundWindow(handle());
     // Recover missed installer notifications without blocking palette opening.
     if(!loading_ && (!catalog_age_.isValid() || catalog_age_.hasExpired(30000)))request_catalog();
+}
+void PaletteWindow::finish_shortcut_focus() {
+    focus_timer_->stop();
+    focus_age_.invalidate();
+    if(keyboard_)keyboard_->finish_activation();
+}
+void PaletteWindow::check_shortcut_focus() {
+    if(!focus_age_.isValid())return;
+    const auto foreground=GetForegroundWindow();
+    const auto palette=handle();
+    // A topmost window can be visible without owning keyboard input. Only
+    // retry against the original foreground, never after the user moves on.
+    if(!isVisible() || settings_open_ || actions_open_ || focus_age_.hasExpired(150) ||
+       (keyboard_ && keyboard_->activation_cancelled()) ||
+       (foreground && foreground!=palette && foreground!=shortcut_foreground_)){
+        finish_shortcut_focus();
+        return;
+    }
+    if(foreground!=palette)SetForegroundWindow(palette);
+    if(GetForegroundWindow()==palette){
+        if(GetFocus()!=palette)SetFocus(palette);
+        edit_->setFocus(Qt::ShortcutFocusReason);
+        if(GetFocus()==palette && focusWidget()==edit_){
+            finish_shortcut_focus();
+            return;
+        }
+    }
+    focus_timer_->start(focus_age_.elapsed()<32?8:24);
 }
 void PaletteWindow::reveal_taskbar() {
     if(!raised_taskbars_.empty())return;
@@ -212,8 +265,11 @@ void PaletteWindow::dismiss(bool restore) {
 }
 void PaletteWindow::closeEvent(QCloseEvent* event){event->ignore();dismiss(true);}
 bool PaletteWindow::event(QEvent* event) {
-    if(event->type()==QEvent::Hide){pending_activation_.reset();restore_taskbar();}
-    if(event->type()==QEvent::WindowDeactivate && !settings_open_ && !actions_open_ && isVisible())dismiss();
+    if(event->type()==QEvent::Hide){finish_shortcut_focus();pending_activation_.reset();restore_taskbar();}
+    // Qt can deliver a queued deactivation after Windows has already focused
+    // a reopened palette. Hiding here would hand the first key back to the app.
+    if(event->type()==QEvent::WindowDeactivate && !settings_open_ && !actions_open_ &&
+       isVisible() && GetForegroundWindow()!=handle())dismiss();
     return QWidget::event(event);
 }
 bool PaletteWindow::eventFilter(QObject* object,QEvent* event) {
@@ -594,10 +650,31 @@ LRESULT PaletteWindow::message(UINT message,WPARAM w,LPARAM l) {
                     activate(action);
             }
         }return 0;}
-    case msg_invoke:case WM_HOTKEY:
-        if(isVisible()&&!settings_open_)dismiss(true);
-        else {show();if(message==msg_invoke && (w==VK_LWIN || w==VK_RWIN) && isVisible())reveal_taskbar();}
-        return 0;
+    case msg_invoke:case WM_HOTKEY:{
+        const bool chord=message==msg_invoke && w==0;
+        const auto foreground=GetForegroundWindow();
+        if(chord && l && ((foreground && foreground!=reinterpret_cast<HWND>(l)) ||
+                          (keyboard_ && keyboard_->activation_cancelled()))){
+            finish_shortcut_focus();
+            return 0;
+        }
+        if(isVisible() && !settings_open_ && (!chord || !l || foreground==handle())){
+            dismiss(true);
+            return 0;
+        }
+        if(chord){
+            shortcut_foreground_=l?reinterpret_cast<HWND>(l):foreground;
+            focus_age_.start();
+        }
+        show();
+        if(chord){
+            if(l && focus_age_.isValid() && !focus_age_.hasExpired(100) &&
+               (!keyboard_ || !keyboard_->activation_cancelled()))
+                activate_from_shortcut(handle(),shortcut_foreground_);
+            check_shortcut_focus();
+        }
+        if(message==msg_invoke && (w==VK_LWIN || w==VK_RWIN) && isVisible())reveal_taskbar();
+        return 0;}
     case msg_exit:qApp->quit();return 0;
     case WM_SETTINGCHANGE:apply_ui_theme();update_results(true);return 0;
     case WM_WTSSESSION_CHANGE:

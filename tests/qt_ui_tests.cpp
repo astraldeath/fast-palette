@@ -285,7 +285,11 @@ int main(int argc,char** argv) {
     check(QTest::qWaitFor([&]{return results->item(0)->data(Qt::UserRole).toString()=="PaletteRankProbe.exe";},2500)
           && results->currentRow()==1 && results->currentItem()->data(Qt::UserRole).toString()==initial_alias,
           "reselecting the first suggestion preserves its identity when the executable arrives");
-    input->clear();
+    // The prior searches pump desktop events and can lose foreground. Start
+    // this Enter sequence in a fresh palette, just as a shortcut would.
+    window.hide();
+    window.show();
+    check(window.isVisible() && input->text().isEmpty(),"deferred Enter starts in a fresh palette");
     input->setText("PaletteRankProbe.exe");
     QTest::keyClick(input,Qt::Key_Return);
     check(footer && !footer->isVisible(),"early Enter does not launch a provisional alias");
@@ -338,13 +342,32 @@ int main(int argc,char** argv) {
               "palette opens on the cursor screen");
     other.hide();
     window.hide();
+    HWND host=nullptr;
+    EnumThreadWindows(GetCurrentThreadId(),[](HWND candidate,LPARAM context)->BOOL{
+        wchar_t name[128]{};GetClassNameW(candidate,name,128);
+        if(std::wstring_view(name)==palette::window_class){*reinterpret_cast<HWND*>(context)=candidate;return FALSE;}return TRUE;
+    },reinterpret_cast<LPARAM>(&host));
+    check(host!=nullptr,"own message host found");
+    // Dispatch the same message as a Win chord. Type directly into the widget
+    // selected on return, without giving a timer or a second click time to help.
+    results->setFocus();
+    SendMessageW(host,palette::msg_invoke,0,0);
+    check(window.isVisible() && window.focusWidget()==input,"Win shortcut starts in search even after list focus");
+    if(GetForegroundWindow()==window.handle()){
+        QEvent stale(QEvent::WindowDeactivate);
+        QApplication::sendEvent(&window,&stale);
+        check(window.isVisible(),"late deactivation cannot dismiss the current foreground palette");
+    }
+    if(window.focusWidget()==input)QTest::keyClicks(window.focusWidget(),"edge");
+    check(input->text()=="edge","immediate search retains the first letter");
+    SendMessageW(host,palette::msg_invoke,0,0);
+    QTest::qWait(175);
+    check(!window.isVisible(),"pending activation cannot reopen a dismissed palette");
+    if(GetForegroundWindow() && GetForegroundWindow()!=window.handle()){
+        SendMessageW(host,palette::msg_invoke,0,reinterpret_cast<LPARAM>(window.handle()));
+        check(!window.isVisible(),"a shortcut queued before a foreground change is ignored");
+    }
     if(application.arguments().contains("--taskbar-live")){
-        HWND host=nullptr;
-        EnumThreadWindows(GetCurrentThreadId(),[](HWND candidate,LPARAM context)->BOOL{
-            wchar_t name[128]{};GetClassNameW(candidate,name,128);
-            if(std::wstring_view(name)==palette::window_class){*reinterpret_cast<HWND*>(context)=candidate;return FALSE;}return TRUE;
-        },reinterpret_cast<LPARAM>(&host));
-        check(host!=nullptr,"own message host found");
         QWidget fullscreen(nullptr,Qt::Window|Qt::FramelessWindowHint);fullscreen.showFullScreen();
         fullscreen.activateWindow();SetForegroundWindow(reinterpret_cast<HWND>(fullscreen.winId()));QTest::qWait(500);
         const auto taskbar=FindWindowW(L"Shell_TrayWnd",nullptr);
