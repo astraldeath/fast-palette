@@ -11,13 +11,28 @@ int main(int argc,char** argv){QCoreApplication application(argc,argv);int faile
     const auto summer=QDateTime(QDate(2026,7,15),QTime(12,0),QTimeZone::UTC);
     const auto localFour=QDateTime(winter.toLocalTime().date(),QTime(16,0),QTimeZone::LocalTime);
     const auto pacific=localFour.toUTC().addSecs(-8*3600);
-    for(const auto* query:{"4pm to pst","4pm pst","4 PM in PST","unix 4pm pst"}){
+    for(const auto* query:{"4pm to pst","4 PM in PST","unix 4pm to pst"}){
         const auto result=convert_timestamp(query,winter);
         check(result.status==CalcStatus::value && result.text.startsWith(pacific.time().toString("h:mm AP")+" PST")
-              && result.detail.contains("Local") && result.detail.contains("UTC-08:00"),query);
+              && result.detail_on_hover && result.detail.contains("UTC-08:00"),query);
     }
-    check(convert_timestamp("16:00 pst",winter).text.startsWith(pacific.time().toString("HH:mm")+" PST"),"local 24 hour shorthand");
-    for(auto q:{"16 to pst","16 PST","16 in PST","unix 16 to PST"}){
+    for(const auto& date:{winter,summer}){
+        // 4 PM at fixed UTC-08:00 is midnight UTC the following day.
+        const auto local=QDateTime(date.date().addDays(1),QTime(0,0),QTimeZone::UTC).toLocalTime();
+        for(auto q:{"4pm pst","4 PM PST","unix 4pm PST","4pm PST to local","16:00 pst","16 PST"}){
+            const auto result=convert_timestamp(q,date);
+            const auto format=QString(q).startsWith("16")?"HH:mm":"h:mm AP";
+            check(result.status==CalcStatus::value && result.text.startsWith(local.time().toString(format)+" ")
+                  && !result.text.contains("Local") && result.detail.startsWith("PST (UTC-08:00) to "),q);
+        }
+    }
+    if(QTimeZone::systemTimeZoneId()=="America/New_York"){
+        check(convert_timestamp("4pm pst",winter).text=="7:00 PM EST","local winter abbreviation");
+        check(convert_timestamp("4pm pst",summer).text=="8:00 PM EDT","local summer abbreviation");
+        value("2026-11-01 05:30 UTC","01:30 EDT");
+        value("2026-11-01 06:30 UTC","01:30 EST");
+    }
+    for(auto q:{"16 to pst","16 in PST","unix 16 to PST"}){
         for(const auto& date:{winter,summer}){
             const auto result=convert_timestamp(q,date);
             const auto explicitTime=convert_timestamp("16:00 to PST",date);
@@ -47,6 +62,8 @@ int main(int argc,char** argv){QCoreApplication application(argc,argv);int faile
     check(convert_timestamp("2026-07-15 4pm New York to London",winter).text=="9:00 PM London","date-specific city conversion");
     check(convert_timestamp("16:00 america/new_york to UTC",summer).text=="20:00 UTC","IANA ID");
     check(convert_timestamp("now to PST",winter).text=="04:00 PST","now in a chosen zone");
+    check(convert_timestamp("now PST",winter).text=="04:00 PST","now still displays the requested zone");
+    check(convert_timestamp("2026-03-08 2:30am ET",winter).status==CalcStatus::error,"shorthand validates source zone daylight saving gap");
     for(auto q:{"13pm to pst","24:00 to est","4pm to UTC+15","4pm unknown to PST","4pm to unknown",
                 "2026-03-08 2:30am ET to UTC","2026-11-01 1:30am ET to UTC"})
         check(convert_timestamp(q,winter).status==CalcStatus::error,q);

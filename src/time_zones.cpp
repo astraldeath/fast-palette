@@ -1,6 +1,7 @@
 #include "timestamps.hpp"
 
 #include <QHash>
+#include <QLocale>
 #include <QRegularExpression>
 #include <QTimeZone>
 #include <optional>
@@ -79,10 +80,17 @@ std::optional<Zone> resolve_zone(QString name) {
     return Zone{zone,alias && name.size()<=3 ? name : city};
 }
 
+QString zone_label(const Zone& zone,const QDateTime& time) {
+    if(zone.label!="Local")return zone.label;
+    const auto name=zone.zone.displayName(time,QTimeZone::ShortName,QLocale(QLocale::English,QLocale::UnitedStates));
+    return name.isEmpty()?offset_label(time.offsetFromUtc()):name;
+}
+
 QString describe(const Zone& zone,const QDateTime& time) {
+    const auto label=zone_label(zone,time);
     const auto offset=offset_label(time.offsetFromUtc());
-    if(zone.label==offset)return offset;
-    return zone.label+" ("+offset+")";
+    if(label==offset || label.startsWith("GMT+") || label.startsWith("GMT-"))return label;
+    return label+" ("+offset+")";
 }
 } // namespace
 
@@ -98,27 +106,29 @@ TimestampResult convert_zoned_time(const QString& query,const QDateTime& now) {
     const auto zones=match.captured(8);
     static const QRegularExpression separator(R"((?:^| )(?:to|in)(?: |$))",QRegularExpression::CaseInsensitiveOption);
     const auto split=separator.match(zones);
-    const auto sourceName=split.hasMatch()?zones.left(split.capturedStart()):QString{};
-    const auto targetName=split.hasMatch()?zones.mid(split.capturedEnd()):zones;
+    // "4pm PST" gives the source. "4pm to PST" and "now PST" give the destination.
+    const bool toLocal=!split.hasMatch() && !current;
+    const auto sourceName=split.hasMatch()?zones.left(split.capturedStart()):toLocal?zones:QString{};
+    const auto targetName=split.hasMatch()?zones.mid(split.capturedEnd()):toLocal?QStringLiteral("local"):zones;
     const auto targetKey=targetName.toLower();
     // Don't steal arithmetic like "16 -2" or the lowercase pint shorthand.
-    if(bareHour && !split.hasMatch() &&
-       (targetName.startsWith('+') || targetName.startsWith('-') || targetName=="pt"))return {};
+    if(bareHour && toLocal && (zones.startsWith('+') || zones.startsWith('-') || zones=="pt"))return {};
     if(targetKey=="unix" || targetKey=="unix ms" || targetKey=="epoch" || targetKey=="timestamp" ||
        targetKey=="date" || (current && (targetKey=="local" || targetKey=="utc")))return {};
 
+    const auto source=resolve_zone(sourceName);
+    if(toLocal && !source)return {};
     const auto target=targetName.isEmpty()?std::optional<Zone>{}:resolve_zone(targetName);
     if(!target){
         // A recognized zone on either side signals a clock conversion, except
         // for pint conversions such as "1 pt to ml" and "1 l to pt".
         if(bareHour && (sourceName.isEmpty() || sourceName.compare("pt",Qt::CaseInsensitive)==0 ||
-                        !resolve_zone(sourceName)))return {};
+                        !source))return {};
         if(!twelve && sourceName.isEmpty() && !targetKey.startsWith("utc") && !targetKey.startsWith("gmt"))return {};
         if(!split.hasMatch())return {};
         if(targetName.isEmpty())return {CalcStatus::incomplete,"Choose a time zone","Try 4pm to PST"};
         return {CalcStatus::error,"Unknown destination time zone","Try PT, London, or UTC+05:30"};
     }
-    const auto source=resolve_zone(sourceName);
     if(bareHour && !source && targetKey=="pt")return {};
     if(!source || (current && !sourceName.isEmpty()))
         return {CalcStatus::error,"Invalid source time zone","Try 4pm ET to PT"};
@@ -151,13 +161,12 @@ TimestampResult convert_zoned_time(const QString& query,const QDateTime& now) {
     if(match.hasCaptured(5))format+=":ss";
     if(match.hasCaptured(6))format+=".zzz";
     if(twelve)format+=" AP";
-    auto text=end.time().toString(format)+" "+target->label;
+    auto text=end.time().toString(format)+" "+zone_label(*target,end);
     const auto days=start.date().daysTo(end.date());
     if(days==1)text+=" (next day)";
     else if(days==-1)text+=" (previous day)";
     else if(days!=0)text+=" ("+end.date().toString(Qt::ISODate)+")";
-    const auto detail=start.date().toString(Qt::ISODate)+" · "+start.time().toString(format)+" "+
-                      describe(*source,start)+" → "+describe(*target,end);
-    return {CalcStatus::value,text,detail};
+    const auto detail=describe(*source,start)+" to "+describe(*target,end);
+    return {CalcStatus::value,text,detail,true};
 }
 } // namespace palette

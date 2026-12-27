@@ -362,7 +362,8 @@ void PaletteWindow::update_results(bool preserve) {
         }
         QFont font=title->font();font.setPixelSize(row.copy?21:15);title->setFont(font);
         title->setText(title->fontMetrics().elidedText(qs(row.title),row.copy ? Qt::ElideMiddle : Qt::ElideRight,text_width));
-        detail->setVisible(!row.detail.empty() && row.detail!=L"Application" && row.detail!=L"Enter to copy");
+        const bool hover_only=i==0 && timestamp.detail_on_hover;
+        detail->setVisible(!hover_only && !row.detail.empty() && row.detail!=L"Application" && row.detail!=L"Enter to copy");
         detail->setText(detail->fontMetrics().elidedText(qs(row.detail),Qt::ElideMiddle,text_width));
         if(row.identity==old)selected=static_cast<int>(i);
     }

@@ -61,13 +61,23 @@ int main(int argc,char** argv) {
     check_result("16:00 UTC to PST","08:00 PST");
     input->setText("4pm to pst");
     const auto pacificTime=results->item(0)->data(Qt::UserRole).toString();
-    check(pacificTime.contains(" PST") && results->item(0)->toolTip().contains("Local"),"local source shown for time conversion");
-    check_result("4pm pst",pacificTime);
+    check(pacificTime.contains(" PST") && results->item(0)->toolTip().contains("to PST"),"explicit destination");
+    input->setText("4pm PST to local");
+    const auto localTime=results->item(0)->data(Qt::UserRole).toString();
+    check_result("4pm pst",localTime);
+    auto* timeDetail=results->itemWidget(results->item(0))->findChild<QLabel*>("resultDetail");
+    const auto timeTip=results->item(0)->toolTip();
+    check(timeDetail && timeDetail->isHidden() && timeTip.contains("PST (UTC-08:00) to ") &&
+          !timeTip.contains("→"),"zone offsets only appear on hover without an arrow");
+    input->setText("2026-03-08 2:30am ET");
+    check(timeDetail && !timeDetail->isHidden(),"daylight saving errors still show guidance");
     input->setText("16:00 to PST");
     const auto pacific24=results->item(0)->data(Qt::UserRole).toString();
     check(pacific24.contains(" PST") && !pacific24.contains("PM") && !pacific24.contains("AM"),"24-hour time zone result");
     check_result("16 to pst",pacific24);
-    check_result("16 pst",pacific24);
+    input->setText("16:00 PST to local");
+    const auto local24=results->item(0)->data(Qt::UserRole).toString();
+    check_result("16 pst",local24);
     check_result("16 -2","14");
     check_result("unix 16 to utc","1970-01-01T00:00:16Z");
     check_result("unix -1ms to unix","-1");

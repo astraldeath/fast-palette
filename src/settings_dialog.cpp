@@ -283,7 +283,7 @@ public:
             auto enable=[this,i](bool value){module_prefix_[i]->setEnabled(value);module_only_[i]->setEnabled(value);};
             connect(module_enabled_[i],&QCheckBox::toggled,this,enable);enable(module_enabled_[i]->isChecked());
             if(module==Module::currency)module_enabled_[i]->setToolTip("Fiat and crypto conversions using daily online rates. Cached rates work offline.");
-            if(module==Module::timestamps)module_enabled_[i]->setToolTip("Convert Unix timestamps and times such as 4pm PST, 16 to PST or 16:00 UTC to PT. The source defaults to local time.");
+            if(module==Module::timestamps)module_enabled_[i]->setToolTip("Convert Unix timestamps and times. Try 4pm PST for your local time or 4pm to PST for Pacific Standard Time.");
             search_layout->addLayout(row);
         }
         everything_prefix_=module_prefix_[static_cast<size_t>(Module::everything)];

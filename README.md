@@ -94,7 +94,7 @@ Omit the amount for one unit, as in `kg to lbs`. Combine measurements from large
 
 ### Time zones
 
-Type `4pm to PST` or `4pm PST` to convert 4 PM in your computer’s local time zone to Pacific Standard Time. For 24-hour time, `16 to PST` and `16 PST` both mean `16:00 to PST`. The result follows the input format and indicates when the date changes.
+Type `4pm PST` or `16 PST` to see what 4 PM Pacific Standard Time is in your local time zone. Use `4pm to PST` or `16 to PST` to convert in the other direction. The result follows the input format and indicates when the date changes.
 
 | Query | Meaning |
 | --- | --- |
@@ -106,7 +106,7 @@ Type `4pm to PST` or `4pm PST` to convert 4 PM in your computer’s local time z
 | `2026-07-15 4pm America/New_York to London` | Use the zone rules on a specific date |
 | `09:00 UTC+05:30 to local` | Convert a fixed offset to your local time |
 
-Without a date, Fast Palette uses today in the source zone. `PST` always means UTC−08:00 and `PDT` means UTC−07:00. Use `PT` or `Los Angeles` for automatic seasonal changes. The detail line shows the offsets applied. If a clock change repeats an hour, specify the source UTC offset to choose the intended time.
+Without a date, Fast Palette uses today in the source zone. `PST` always means UTC−08:00 and `PDT` means UTC−07:00. Use `PT` or `Los Angeles` for automatic seasonal changes. Hover over the result to see the UTC offsets. If a clock change repeats an hour, specify the source UTC offset to choose the intended time.
 
 ### Currency and timestamps
 
