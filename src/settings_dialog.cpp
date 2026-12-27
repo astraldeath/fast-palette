@@ -266,7 +266,7 @@ public:
         auto* search_layout = new QVBoxLayout(search_page);
         search_layout->setContentsMargins(24,16,24,16);search_layout->setSpacing(10);
         const char* names[]={"searchApps","searchCalculator","searchSettings","searchPaths","searchEverything","searchConversions","searchAliases","searchCurrency","searchTimestamps"};
-        const char* labels[]={"Applications","Calculator","Windows Settings","Paths and commands","Everything","Unit conversions","Aliases","Currency","Timestamps"};
+        const char* labels[]={"Applications","Calculator","Windows Settings","Paths and commands","Everything","Unit conversions","Aliases","Currency","Timestamps and time zones"};
         for(size_t i=0;i<module_count;++i){
             const auto module=static_cast<Module>(i);const auto rule=module_rule(draft_,module);
             auto* row=new QHBoxLayout;
@@ -283,6 +283,7 @@ public:
             auto enable=[this,i](bool value){module_prefix_[i]->setEnabled(value);module_only_[i]->setEnabled(value);};
             connect(module_enabled_[i],&QCheckBox::toggled,this,enable);enable(module_enabled_[i]->isChecked());
             if(module==Module::currency)module_enabled_[i]->setToolTip("Fiat and crypto conversions using daily online rates. Cached rates work offline.");
+            if(module==Module::timestamps)module_enabled_[i]->setToolTip("Convert Unix timestamps and times such as 4pm PST, 16 to PST or 16:00 UTC to PT. The source defaults to local time.");
             search_layout->addLayout(row);
         }
         everything_prefix_=module_prefix_[static_cast<size_t>(Module::everything)];

@@ -35,7 +35,7 @@ Type directly or use a prefix to search one module. In **Settings → Search**, 
 | Calculator | `=` | `=2(3+4)` |
 | Unit conversions | `conv` | `conv 60 mph to km/h` |
 | Currency | `fx` | `fx 5 btc to usd` |
-| Timestamps | `unix` | `unix 1700000000` |
+| Timestamps and time zones | `unix` | `unix 1700000000`, `unix 4pm to PST` |
 
 **Commands.** Try `services.msc`, `shell:Startup`, or `C:\Users`. A direct executable ranks first when it’s the only match, it has more launches than every other match, or you type `.exe` as in `notepad.exe`.
 
@@ -91,6 +91,22 @@ Omit the amount for one unit, as in `kg to lbs`. Combine measurements from large
 **Calendar units.** A fortnight is 14 days. A year averages 365.2425 days, with 12 months per year and three months per quarter. For fixed durations, use `common year` or `365-day year` for 365 days and `leap year` for 366 days.
 
 **Data.** `gb` and `mb` use decimal bytes. Case matters. `1 GiB` is 1,024 MiB and `1 Gib` is 128 MiB. `2 MB/s` gives 16 Mbps and `2 mbps` gives 0.25 MB/s.
+
+### Time zones
+
+Type `4pm to PST` or `4pm PST` to convert 4 PM in your computer’s local time zone to Pacific Standard Time. For 24-hour time, `16 to PST` and `16 PST` both mean `16:00 to PST`. The result follows the input format and indicates when the date changes.
+
+| Query | Meaning |
+| --- | --- |
+| `9 to PST` | Convert 09:00 local time to Pacific Standard Time |
+| `16:30 to Tokyo` | Convert 16:30 local time to Tokyo time |
+| `16 UTC to PT` | Convert 16:00 UTC to Pacific time |
+| `4pm ET to PT` | Convert Eastern to Pacific time using daylight-saving rules |
+| `11:45 PM PST to JST` | Show the next day’s time in Japan |
+| `2026-07-15 4pm America/New_York to London` | Use the zone rules on a specific date |
+| `09:00 UTC+05:30 to local` | Convert a fixed offset to your local time |
+
+Without a date, Fast Palette uses today in the source zone. `PST` always means UTC−08:00 and `PDT` means UTC−07:00. Use `PT` or `Los Angeles` for automatic seasonal changes. The detail line shows the offsets applied. If a clock change repeats an hour, specify the source UTC offset to choose the intended time.
 
 ### Currency and timestamps
 

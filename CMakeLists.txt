@@ -55,7 +55,7 @@ get_target_property(PALETTE_QT_CORE_TYPE Qt6::Core TYPE)
 if(NOT PALETTE_QT_CORE_TYPE STREQUAL "STATIC_LIBRARY")
   message(FATAL_ERROR "Fast Palette distribution requires a static Qt build.")
 endif()
-add_library(palette_ui src/window.cpp src/settings_dialog.cpp src/ui_theme.cpp src/updater.cpp src/number_format.cpp src/currency.cpp src/app_cache.cpp src/timestamps.cpp)
+add_library(palette_ui src/window.cpp src/settings_dialog.cpp src/ui_theme.cpp src/updater.cpp src/number_format.cpp src/currency.cpp src/app_cache.cpp src/timestamps.cpp src/time_zones.cpp)
 qt_add_resources(palette_ui "theme_assets" PREFIX "/icons" BASE "resources"
   FILES resources/check-dark.png resources/check-light.png)
 target_include_directories(palette_ui PUBLIC src)

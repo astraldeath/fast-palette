@@ -18,6 +18,11 @@ TimestampResult convert_timestamp(QString query,QDateTime now){
     static const QRegularExpression prefix("^(unix|epoch|timestamp)(?:\\s+|$)",QRegularExpression::CaseInsensitiveOption);
     const auto head=prefix.match(query);const bool prefixed=head.hasMatch();
     if(prefixed)query.remove(0,head.capturedLength());
+    // With an explicit epoch prefix, "unix 16 to utc" still means 16 seconds.
+    static const QRegularExpression epochSeconds(R"(^\d{1,2}\s+to\s+(utc|local)$)",QRegularExpression::CaseInsensitiveOption);
+    if(!prefixed || !epochSeconds.match(query).hasMatch()){
+        if(auto zoned=convert_zoned_time(query,now);zoned.status!=CalcStatus::none)return zoned;
+    }
     static const QRegularExpression suffix("\\s+to\\s+(unix(?:\\s+ms)?|timestamp|epoch|date|utc|local)$",QRegularExpression::CaseInsensitiveOption);
     const auto tail=suffix.match(query);QString target;
     if(tail.hasMatch()){target=tail.captured(1).simplified().toLower();query.truncate(tail.capturedStart());}
